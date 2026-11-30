@@ -113,7 +113,7 @@ if os.environ.get("EV_CONTRACT_CONTENT_DIR") and os.path.exists(server.VENV_PY):
         txt = subprocess.run([server.VENV_PY, "-c", "import pypdfium2,sys;d=pypdfium2.PdfDocument(sys.argv[1]);print(len(d));print(''.join(d[i].get_textpage().get_text_range() for i in range(len(d))))", out + ".pdf"],
                              capture_output=True, text=True).stdout
         flat = re.sub(r"\s+", " ", txt)
-        check("render: exactly one privacy box ticked", flat.count("[X]") == 1 and "[X] Full Privacy" in flat)
+        check("render: only the chosen privacy option shown, ticked", flat.count("[X]") == 1 and "[X] Full Privacy" in flat and "Selected: [X] Full Privacy" in flat and "[  ] Standard" not in flat and "[  ] Limited" not in flat)
         check("render: deliverables written out", "Estimated deliverables: 99+ fully edited images · 1 roll of film" in flat and "edited images+ edited" not in flat)
         check("render: short-notice wording (4 days)", "valid from the date it is sent until the sign-by date" in flat and "seven (7) days from the date" not in flat)
         check("render: rep row signed + dated", "Rep Name" in flat and "Nov 23, 2026" in flat)

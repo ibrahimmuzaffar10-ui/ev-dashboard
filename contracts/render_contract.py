@@ -26,9 +26,12 @@ if FILL:  # substitute client values; in "lines" blocks mark them ⟪v⟫ so the
     def _tick(x):
         if isinstance(x, list): return [_tick(i) for i in x]
         if "☐" not in x or "Selected" not in x: return x
-        out = re.sub(r"☐ ([^☐]+)", lambda m: ("☒ " if _pk and m.group(1).strip().lower().startswith(_pk) else "☐ ") + m.group(1), x)
-        if out.count("☒") != 1: raise SystemExit(f"privacy choice {_pk!r} matches {out.count('☒')} boxes on the Selected line")
-        return out
+        # the client sees only the option that applies, already ticked (Ibrahim 11/29: no boxes for the paid upgrades;
+        # those are added by Emanant Visuals only when the client asked)
+        opts = [o.strip() for o in re.findall(r"☐ ([^☐]+)", x)]
+        hit = [o for o in opts if _pk and o.lower().startswith(_pk)]
+        if len(hit) != 1: raise SystemExit(f"privacy choice {_pk!r} matches {len(hit)} options on the Selected line")
+        return x[:x.index("☐")] + "☒ " + hit[0]
     SECTIONS = [(h, tg, [(k, _tick(c), t) for (k, c, t) in b]) for (h, tg, b) in SECTIONS]
     # representative pre-signs: cursive name in the signature cell + the issue date
     SIGN = str(FILL.get("rep_name") or "").strip() if FILL.get("rep_presign") else ""
