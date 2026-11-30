@@ -34,7 +34,7 @@ Emanant HQ is the lead/booking/payment dashboard for Emanant Visuals, a two-pers
 | `scripts/testdb.py` | **Post-cutover tests run ONLY through this**: private local Postgres copy (TLS, same role) from the newest backup: `testdb.py run <cmd>` |
 | `scripts/restore_local.py`, `scripts/lead_admin.py` | Backup → old JSON without Supabase; safe one-lead show/delete |
 | `scripts/send_contract.py` | Email a client their DocuSeal link in the approved wording (outbox → Eman's Sent folder); marks Contract = sent; refuses repeats (`--resend`) and expired sign-by. `--dry-run` previews |
-| `scripts/sweep_contracts.py`, `scripts/draft_reminder.py` | Read-only whole-mailbox sweep for contract files (all folders, inline PDFs, flags signed copies from clients); reminder drafts (deposit/sign/balance) into Eman's Mail Drafts |
+| `scripts/sweep_contracts.py`, `scripts/draft_reminder.py` | Whole-mailbox sweep for contract files (all folders, inline PDFs, PDF text, flags signed copies from clients; `--file` files missing ones, run daily by the watcher); reminder drafts (deposit/sign/balance) into Eman's Mail Drafts |
 | `scripts/test_contracts.py` | Contract + Zelle-matching checks (sign-by, plan, privacy, email, name match, over-total guard, one local render, credit-vs-link): expect **41/41** |
 | `web/` | Stage 3 Next.js 16 phone-first app (own Vercel project `emanant-hq-web`, address https://emanantvisuals-hq.vercel.app; read `web/AGENTS.md` first) |
 | `web/lib/bridge.ts`, `web/lib/facts.ts`, `web/app/files/[id]` | Phone app saves through the Python API with the user's own token (one copy of the rules); extraction of event details from client messages; contract files from the `files` table |

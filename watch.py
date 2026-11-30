@@ -477,6 +477,26 @@ def main():
             if z.returncode != 0: all_ok = False; print("zelle import failed:", z.stderr.decode()[-300:])
         except Exception as ex:
             all_ok = False; print("zelle import skipped:", ex)
+    # once a day: the deep contract sweep (all folders, inline PDFs, PDF text) files any signed contract a client sent
+    # that isn't on their page yet, so nothing depends on a person finding it (Ibrahim 11/29: "no gaps")
+    if not SHADOW and not QUICK:
+        try:
+            stamp = os.path.join(os.path.dirname(os.path.abspath(__file__)), ".sweep_day")
+            today_s = evtime.today_ct().isoformat()
+            if not os.path.exists(stamp) or open(stamp).read().strip() != today_s:
+                since = (evtime.today_ct() - datetime.timedelta(days=120)).isoformat()
+                sw = subprocess.run([sys.executable, os.path.join(HERE, "scripts", "sweep_contracts.py"), "--file", "--since", since],
+                                    capture_output=True, text=True, timeout=900)
+                for line in sw.stdout.splitlines():
+                    if not line.startswith("{"): continue
+                    x = json.loads(line)
+                    post("/api/alert-new", {"type": "contract_signed", "title": f"Signed contract filed: {x['client']}" if "error" not in x else f"Signed contract found, NOT filed: {x['client']}",
+                                            "detail": (f"Found in Eman's email ({x['file']}) and added to their page" + (f" as {x['label']}" if x.get("label") else "") + ". Check it.") if "error" not in x else f"{x['file']}: {x['error']} — upload it from their page.",
+                                            "email_id": f"sweep:{x['lead_id']}:{x['file']}", "lead_id": x["lead_id"], "at": evtime.now_ct().isoformat(timespec="minutes")})
+                if sw.returncode == 0: open(stamp, "w").write(today_s)
+                else: print("contract sweep failed:", sw.stderr[-300:])
+        except Exception as ex:
+            print("contract sweep skipped:", ex)
     # Eman's Sent folder: replying to a lead moves it from unanswered -> open (waiting on client) and records last contact
     try:
         sent = search_all("Sent Messages", since)

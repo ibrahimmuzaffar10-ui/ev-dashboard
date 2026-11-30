@@ -4,8 +4,11 @@ and lists per booked/completed client what was found (name or client address + c
 agreement, sign, photo, session, shoot, package, booking, invoice). Prints; changes nothing.
 
     EV_BACKEND=supabase .venv/bin/python scripts/sweep_contracts.py [--since 2026-06-01]
+    ... --file   also FILE each signed copy a client sent that isn't on their page yet (the watcher runs this once a
+                 day): skipped when the same file (SHA-256) or a contract with the same event date is already there;
+                 filed through the Mac server's upload route; prints one JSON line per filed contract.
 """
-import argparse, email, imaplib, io, os, re, sys
+import argparse, base64, email, hashlib, imaplib, io, json, os, re, sys, urllib.request
 from email import policy
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
@@ -24,8 +27,36 @@ def pdf_text(b):
         return ""
 
 
+def file_missing(found, leads):
+    """File client-sent signed contracts that aren't on the client's page yet (same SHA-256, or a signed contract
+    already labelled with the same event date, counts as already there)."""
+    import server
+    c = db._connect()
+    have = {}
+    for lid, sha, path in c.run("select ct.lead_id, d.sha256, d.original_path from public.documents d join public.contracts ct "
+                                "using (contract_id) where d.kind = 'signed'"):
+        have.setdefault(lid, []).append((sha, os.path.basename(path or "")))
+    c.close()
+    port = os.environ.get("EV_PORT", "8787"); done = set()
+    for lid, fn, data in found:
+        sha = hashlib.sha256(data).hexdigest()
+        if (lid, sha) in done or any(sha == h for h, _ in have.get(lid, [])): continue
+        label = server.contract_label(data, ".pdf", leads[lid])
+        if label and any(f" – {label} – " in n for _, n in have.get(lid, [])): continue
+        body = {"id": lid, "filename": fn if fn.lower().endswith(".pdf") else fn + ".pdf", "data": base64.b64encode(data).decode(),
+                "mode": "add" if have.get(lid) else "", "label": label}
+        req = urllib.request.Request(f"http://127.0.0.1:{port}/api/contract/upload-signed", data=json.dumps(body).encode(),
+                                     headers={"Content-Type": "application/json", "Host": f"127.0.0.1:{port}"})
+        try:
+            r = json.loads(urllib.request.urlopen(req, timeout=60).read())
+            print(json.dumps({"lead_id": lid, "client": leads[lid]["client"], "label": r.get("label") or label, "file": fn}))
+            have.setdefault(lid, []).append((sha, r.get("file", ""))); done.add((lid, sha))
+        except Exception as ex:
+            print(json.dumps({"lead_id": lid, "client": leads[lid]["client"], "error": str(ex)[:120], "file": fn}))
+
+
 def main():
-    ap = argparse.ArgumentParser(); ap.add_argument("--since", default="2026-06-01"); a = ap.parse_args()
+    ap = argparse.ArgumentParser(); ap.add_argument("--since", default="2026-06-01"); ap.add_argument("--file", action="store_true"); a = ap.parse_args()
     since = a.since
     leads = [l for l in db.load()["leads"] if l.get("status") in ("booked", "completed") and str(l.get("event") or "") >= since]
     who = {}
@@ -34,7 +65,7 @@ def main():
         who[l["id"]] = (l["client"][:28], [t for t in re.findall(r"[a-z]{3,}", l["client"].lower()) if t not in STOP], ems)
     im = imaplib.IMAP4_SSL("imap.mail.me.com", timeout=60); im.login(evenv.need("EV_ICLOUD_LOGIN"), mailer.icloud_pw())
     y, mo = int(since[:4]), int(since[5:7])
-    hits, opened = {}, 0
+    hits, opened, to_file = {}, 0, []
     for folder in ["INBOX", "Sent Messages", "Deleted Messages", "Archive", "Junk"]:
         if im.select(f'"{folder}"', readonly=True)[0] != "OK": continue
         uids = (im.uid("search", None, "ALL")[1][0] or b"").split(); want = []
@@ -61,9 +92,12 @@ def main():
                     by_name = bool(toks) and sum(t in hay for t in toks) >= min(2, len(toks))
                     if (by_name or any(e in addrs for e in ems)) and (KEY.search(hay) or "pdf" in ct):
                         signed = bool(re.search(r"signature|signed", txt, re.I)) and frm_client(ems)
+                        if signed and a.file and "pdf" in ct: to_file.append((lid, fn, p.get_payload(decode=True)))
                         hits.setdefault(lid, set()).add(f"[{folder}] {str(m.get('Date', ''))[5:16]} '{subj[:40]}' -> {fn[:50]}"
                                                         f"{'  ⬅ FROM CLIENT, looks signed' if signed else ''}")
     im.logout()
+    if a.file:
+        file_missing(to_file, {l["id"]: l for l in leads}); return
     print(f"\nopened {opened} emails with files\n")
     for lid, (cl, _, _) in who.items():
         h = sorted(hits.get(lid, []))
