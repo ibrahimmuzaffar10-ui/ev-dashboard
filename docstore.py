@@ -70,3 +70,17 @@ def content_dir(local_dir):
 def template(kind, ext):
     """The blank VFinal contract / questionnaire for /docs (cloud), as (content_type, bytes) or None."""
     return db.file_get(f"templates/served/{kind}{ext}")
+
+
+def read_record(record):
+    """The bytes of a stored contract file from its record path, or None. Cloud: from the files table (same key
+    register() used); JSON: the file on disk."""
+    if not db.CLOUD:
+        p = os.path.expanduser(record)
+        return open(p, "rb").read() if os.path.exists(p) else None
+    parts = str(record).split("/")
+    folder = next((k for k, v in FOLDERS.items() if v == (parts[-2] if len(parts) > 1 else "")), None)
+    if not folder:
+        return None
+    got = db.file_get(f"{folder}/{clean(parts[-1])}")
+    return got[1] if got else None

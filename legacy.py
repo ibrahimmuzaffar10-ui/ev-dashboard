@@ -154,6 +154,8 @@ def rebuild_lead(p):
             files = [r["original_path"] for r in sorted(p["docs"], key=lambda r: r["position"]) if r["kind"] == kind]
             if files:
                 ct[key] = files if many else files[0]
+                if key == "signed_file" and len(files) > 1:
+                    ct["signed_more"] = files[1:]      # more signed contracts (other events of a multi-day booking, older copies)
         d["contract_terms"] = apply_shape(ct, c.get("legacy_shape"))
     return apply_shape(d, p["lead"].get("legacy_shape"))
 
@@ -174,6 +176,8 @@ def split_lead(o, position, storage=None):
         for key, kind, many in DOC_KEYS:
             v = ct.get(key)
             files = v if (many and isinstance(v, list)) else ([v] if (not many and isinstance(v, str)) else [])
+            if key == "signed_file" and files and isinstance(ct.get("signed_more"), list):
+                files = files + [f for f in ct["signed_more"] if isinstance(f, str)]   # stored as signed, positions 1..n
             for i, f in enumerate(files):
                 if isinstance(f, str):
                     s = storage.get(f) or {}

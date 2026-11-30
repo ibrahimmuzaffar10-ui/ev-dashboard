@@ -7,12 +7,12 @@ import { oldApi } from "@/lib/bridge";
 
 export async function POST(req: Request) {
   try {
-    const b = (await req.json()) as { id?: string; filename?: string; data?: string; replace?: boolean };
+    const b = (await req.json()) as { id?: string; filename?: string; data?: string; mode?: "add" | "replace" | ""; label?: string };
     if (!b.id || !b.filename || !b.data) return Response.json({ ok: false, msg: "Missing file" }, { status: 400 });
     if (b.data.length > 4_400_000) return Response.json({ ok: false, msg: "File too big (max about 3 MB): email it to Eman instead" }, { status: 413 });
-    const r = await oldApi<{ file: string }>("/api/contract/upload-signed", { id: b.id, filename: b.filename, data: b.data, replace: !!b.replace });
+    const r = await oldApi<{ file: string; label: string }>("/api/contract/upload-signed", { id: b.id, filename: b.filename, data: b.data, mode: b.mode || "", label: b.label || "" });
     revalidatePath(`/leads/${b.id}`);
-    return Response.json({ ok: true, msg: `Saved as the signed contract (${r.file})` });
+    return Response.json({ ok: true, msg: `Saved ✓ ${r.label ? "· " + r.label : "· no date found in it: add one in the box next time"}` });
   } catch (e) {
     const msg = e instanceof Error ? e.message : "Not saved";
     return Response.json({ ok: false, msg, exists: msg.includes("already has a signed contract") }, { status: 400 });

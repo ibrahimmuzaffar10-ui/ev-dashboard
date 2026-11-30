@@ -103,6 +103,42 @@ def sign_by_date(today_, event_dates):
     if ds and ds[0] - datetime.timedelta(days=1) < sb:
         sb = max(today_, ds[0] - datetime.timedelta(days=1))
     return sb.isoformat()
+_MONTHS_RE = r"(jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\.?"
+def booking_days(lead):
+    """Every event day of a booking: contract days, else the dates written in the event text, else the event date."""
+    t = lead.get("contract_terms") or {}
+    ds = [x.get("date") for x in t.get("days") or [] if x.get("date")]
+    if not ds:
+        y = int(str(lead.get("event") or evtime.today_ct().isoformat())[:4])
+        ds = _dates_in(re.sub(r"\((?:was|originally)[^)]*\)", "", lead.get("event_text") or "", flags=re.I), y) + ([lead["event"]] if lead.get("event") else [])
+    return sorted(set(ds))
+def contract_label(data, ext, lead):
+    """Label for an uploaded contract: the booking day(s) its text mentions, e.g. "Jan 2, 2027" (11/29: a multi-day
+    booking can have one contract per event). Matched on month + day against the booking's own days, so a typo'd
+    year ("2-27") still lands on the right day. "" when nothing matches (photos, or no date in the text)."""
+    if ext != ".pdf": return ""
+    try:
+        import io, pypdf
+        txt = " ".join((pg.extract_text() or "") for pg in pypdf.PdfReader(io.BytesIO(data)).pages[:6])
+    except Exception:
+        return ""
+    days = booking_days(lead); found = []
+    def money_date(m):     # a payment / issue / sign-by date on the same line, not an event day
+        line = txt[txt.rfind("\n", 0, m.start()) + 1:m.start()][-50:]
+        return re.search(r"(due|payment|before|signing|issued|sign-by|expires|deposit|retainer)\b", line, re.I)
+    for m in re.finditer(_MONTHS_RE + r"\s+(\d{1,2})(?!\d)", txt, re.I):
+        if money_date(m): continue
+        mo, dd = _MONTHS[m.group(1).lower()[:3]], int(m.group(2))
+        for x in days:
+            if int(x[5:7]) == mo and int(x[8:10]) == dd and x not in found: found.append(x)
+    for m in re.finditer(r"\b(\d{1,2})/(\d{1,2})/(\d{2,4})\b", txt):
+        if money_date(m): continue
+        for x in days:
+            if int(x[5:7]) == int(m.group(1)) and int(x[8:10]) == int(m.group(2)) and x not in found: found.append(x)
+    if not found: return ""
+    found.sort()
+    fmt = lambda x: f"{MON[int(x[5:7]) - 1]} {int(x[8:10])}, {x[:4]}"
+    return fmt(found[0]) if len(found) == 1 else f"{fmt(found[0])} – {fmt(found[-1])}" if len(found) > 3 else " · ".join(fmt(x) for x in found)
 def build_fill(terms):
     f = dict(terms["fields"]); days = terms.get("days", []); plan = terms.get("plan", [])
     f["privacy_option"] = re.sub(r"\s*\(\+?\$[^)]*\)", "", str(f.get("privacy_option") or "")).strip() or "Standard usage"   # fee only under Add-ons; no tier = standard
@@ -428,7 +464,7 @@ class H(BaseHTTPRequestHandler):
                     fp = os.path.join(os.path.expanduser(os.environ.get("EV_DOCS_DIR", "~/Documents/Emanant Visuals")), sub)
                     os.makedirs(fp, exist_ok=True); subprocess.run(["open", fp])
                     return self._send(200, "{}")
-                if self.path == "/api/contract/upload-signed":   # Ibrahim 11/29: a contract signed outside DocuSeal (iMessage, paper)
+                if self.path == "/api/contract/upload-signed":   # Ibrahim 11/29: contracts signed outside DocuSeal (iMessage, paper)
                     lead = next((l for l in d["leads"] if l.get("id") == body.get("id")), None)
                     if not lead: return self._send(404, "lead not found", "text/plain")
                     ext = os.path.splitext(str(body.get("filename") or ""))[1].lower()
@@ -440,20 +476,32 @@ class H(BaseHTTPRequestHandler):
                     magic = {".pdf": (b"%PDF",), ".png": (b"\x89PNG",), ".jpg": (b"\xff\xd8",), ".jpeg": (b"\xff\xd8",)}[ext]
                     if not data.startswith(magic): return self._send(400, "that file isn't really a " + ext[1:].upper(), "text/plain")
                     t = lead.get("contract_terms") if isinstance(lead.get("contract_terms"), dict) else None
-                    if t and t.get("signed_file") and not body.get("replace"):
-                        return self._send(409, "this client already has a signed contract: choose Replace to upload a newer one", "text/plain")
-                    base = re.sub(r'[/\\:*?"<>|]', "-", (t or {}).get("name") or f"Emanant Visuals – {lead['client']}").strip()
+                    mode = body.get("mode") or ("replace" if body.get("replace") else "")
+                    if t and t.get("signed_file") and mode not in ("add", "replace"):
+                        return self._send(409, "this client already has a signed contract: add this one as another contract (another event/day) or replace the current one", "text/plain")
+                    label = re.sub(r"[/\\:*?\"<>|–]", "-", str(body.get("label") or "")).strip()[:60] or contract_label(data, ext, lead)
+                    who = re.sub(r'[/\\:*?"<>|]', "-", lead["client"]).strip()
                     stamp = evtime.now_ct().strftime("%Y-%m-%d %H%M")
                     os.makedirs(SIGNED, exist_ok=True)
-                    fp = os.path.join(SIGNED, f"{base} – Contract (signed, uploaded {stamp}){ext}")
+                    fp = os.path.join(SIGNED, f"Emanant Visuals – {who} – {label or 'signed contract'} – Contract (signed, uploaded {stamp}){ext}")
                     with open(fp, "wb") as fh: fh.write(data)
                     rec = docstore.register([fp], "signed")[0]
                     if not t:
-                        t = lead["contract_terms"] = {"fields": {"client_names": lead["client"]}, "name": base, "total": lead.get("total"), "source": "uploaded"}
-                    t["signed_file"] = rec; t.setdefault("signed_on", today()); t["signed_uploaded"] = today()
+                        t = lead["contract_terms"] = {"fields": {"client_names": lead["client"]}, "name": f"Emanant Visuals – {who}", "total": lead.get("total"), "source": "uploaded"}
+                    if mode == "add":                           # another event of the same booking: all stay current
+                        t.setdefault("signed_more", []).append(rec)
+                    else:
+                        if mode == "replace" and t.get("signed_file"):
+                            old = t["signed_file"]; got = docstore.read_record(old)
+                            if got:                             # keep the old copy, renamed so it shows as an older copy
+                                op = os.path.join(SIGNED, os.path.splitext(os.path.basename(old))[0] + f" (older copy, replaced {stamp})" + os.path.splitext(old)[1])
+                                with open(op, "wb") as fh: fh.write(got)
+                                t.setdefault("signed_more", []).append(docstore.register([op], "signed")[0])
+                        t["signed_file"] = rec
+                    t.setdefault("signed_on", today()); t["signed_uploaded"] = today()
                     old_c = lead.get("contract"); lead["contract"] = "signed"
-                    store(d, {"id": lead["id"], "client": lead["client"], "field": "contract", "old": old_c, "new": "signed (uploaded)"})
-                    return self._send(200, json.dumps({"ok": True, "file": os.path.basename(fp)}, ensure_ascii=False))
+                    store(d, {"id": lead["id"], "client": lead["client"], "field": "contract", "old": old_c, "new": f"signed (uploaded: {label or '-'})"})
+                    return self._send(200, json.dumps({"ok": True, "file": os.path.basename(fp), "label": label}, ensure_ascii=False))
                 if self.path == "/api/contract/create":
                     lead = next((l for l in d["leads"] if l.get("id") == body.get("id")), None)
                     if not lead: return self._send(404, "lead not found", "text/plain")

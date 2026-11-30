@@ -117,6 +117,12 @@ export async function loadContract(leadId: string): Promise<ContractPrefill> {
 
 export type Doc = { id: number; kind: string; name: string; pdf: boolean; current: boolean; label: string; note: string };
 const DOC_ORDER: Record<string, number> = { signed: 0, questionnaire: 1, draft: 2 };
+/** What a signed contract is for, from its file name: "Emanant Visuals – Client – Jan 2, 2027 – Contract (signed…)" → "Jan 2, 2027". */
+function contractFor(name: string): string {
+  const parts = name.replace(/\.[a-z]+$/i, "").split(" – ");
+  if (parts.length < 4) return "";
+  return parts.slice(2, -1).join(" · ").replace(/^signed contract$/i, "").trim();
+}
 /** A client's files, clearly labelled (Ibrahim 11/25): the signed contract first and marked CURRENT (older signed copies
  *  say so), then the questionnaire, then the unsigned drafts marked as copies. PDF before Word within each. */
 export async function loadDocs(leadId: string): Promise<Doc[]> {
@@ -131,7 +137,8 @@ export async function loadDocs(leadId: string): Promise<Doc[]> {
   const fmt = (iso: string) => iso ? new Date(iso).toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric", timeZone: "America/Chicago" }) : "";
   const hasSigned = rows.some((r) => r.kind === "signed");
   // newest first within a kind: the newest signed PDF is the current contract
-  rows.sort((a, b) => (DOC_ORDER[a.kind] ?? 9) - (DOC_ORDER[b.kind] ?? 9) || b.at.localeCompare(a.at) || Number(b.name.toLowerCase().endsWith(".pdf")) - Number(a.name.toLowerCase().endsWith(".pdf")));
+  const isOld = (r: { name: string }) => Number(/older copy/i.test(r.name));
+  rows.sort((a, b) => (DOC_ORDER[a.kind] ?? 9) - (DOC_ORDER[b.kind] ?? 9) || isOld(a) - isOld(b) || (a.kind === "signed" ? a.name.localeCompare(b.name) : b.at.localeCompare(a.at)) || Number(b.name.toLowerCase().endsWith(".pdf")) - Number(a.name.toLowerCase().endsWith(".pdf")));
   const seen: Record<string, number> = {};
   return rows.map((r) => {
     const pdf = r.name.toLowerCase().endsWith(".pdf");
@@ -139,8 +146,10 @@ export async function loadDocs(leadId: string): Promise<Doc[]> {
     const how = pdf ? "PDF · opens here" : "Word · downloads (editable)";
     const when = fmt(r.at);
     if (r.kind === "signed") {
-      const current = n === 1;
-      return { id: r.id, kind: r.kind, name: r.name, pdf, current, label: current ? "✅ Signed contract · CURRENT" : `Signed contract · older copy (${n})`, note: `${how} · signed copy saved ${when}` };
+      // every signed contract is current (a multi-day booking has one per event), unless it was replaced
+      const older = /older copy/i.test(r.name);
+      const what = contractFor(r.name);
+      return { id: r.id, kind: r.kind, name: r.name, pdf, current: !older, label: older ? `Signed contract · older copy${what ? " · " + what : ""}` : `✅ Signed contract${what ? " · " + what : ""}`, note: `${how} · saved ${when}` };
     }
     if (r.kind === "questionnaire") return { id: r.id, kind: r.kind, name: r.name, pdf, current: false, label: "Client questionnaire" + (n > 1 ? ` · older copy (${n})` : ""), note: `${how} · made ${when}` };
     if (r.kind === "draft") return { id: r.id, kind: r.kind, name: r.name, pdf, current: false, label: hasSigned ? "Contract draft · unsigned COPY (reference only)" : "Contract draft · sent, not signed yet" + (n > 1 ? ` · older copy (${n})` : ""), note: `${how} · made ${when}` };
