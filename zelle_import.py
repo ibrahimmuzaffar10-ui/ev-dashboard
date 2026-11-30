@@ -45,6 +45,16 @@ def name_segments(l):
     return [x for x in re.split(r"\s*(?:&|\band\b|,|\(|\)|/)\s*", names, flags=re.I) if x.strip()]
 
 
+def should_credit(l, pays):
+    """Credit (paid total + plan lines) rather than only link? Yes when the booking has a plan or a sent/signed
+    contract, or when its paid total equals its linked Zelles (so adding this one keeps it exact). A booking with
+    amounts typed in by hand (paid > linked) is only linked: crediting could count a payment twice (review L1)."""
+    if any(not x.get("paid") for x in l.get("schedule") or []): return True
+    if l.get("contract_terms") and l.get("contract") in ("sent", "signed"): return True
+    linked = sum(float(x.get("amount") or 0) for x in pays if x.get("lead_id") == l["id"])
+    return float(l.get("paid") or 0) <= linked + 0.005
+
+
 def over_total(l, p, pays, extra=0):
     """True when linking this payment would take the payments linked to the booking above its total."""
     total = l.get("total")
@@ -137,8 +147,7 @@ def main():
             l = cands[0]
             if over_total(l, p, pays, extra.get(l["id"], 0)): continue   # more than the booking's total: a person decides
             extra[l["id"]] = extra.get(l["id"], 0) + float(p.get("amount") or 0)
-            plan = any(not x.get("paid") for x in l.get("schedule") or []) or (bool(l.get("contract_terms")) and l.get("contract") in ("sent", "signed"))
-            p["_match"] = (l["id"], l["client"], plan)
+            p["_match"] = (l["id"], l["client"], should_credit(l, pays))
     except Exception as ex:
         print("match skipped:", ex)
     # 11/18: add only the new payments, then link matches one row at a time (re-checked under the lock), so a payment

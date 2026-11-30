@@ -1,6 +1,6 @@
 """Contract + payment-matching checks (pure functions and one local render; no database writes, no email).
 
-    EV_BACKEND=supabase .venv/bin/python scripts/test_contracts.py     (expect: 30/30 ALL PASS; reads nothing live)
+    EV_BACKEND=supabase .venv/bin/python scripts/test_contracts.py     (expect: 34/34 ALL PASS; reads nothing live)
 
 Uses made-up people only. The render check needs the contract wording (EV_CONTRACT_CONTENT_DIR) and the
 renderer Python (EV_PYTHON); it is skipped where those are missing.
@@ -60,6 +60,13 @@ pays = [{"lead_id": "L900", "amount": 200}]
 check("over total: 200 + 100 = 300 ok", not z.over_total(lead, {"amount": 100}, pays))
 check("over total: 200 + 150 > 300 held", z.over_total(lead, {"amount": 150}, pays))
 check("over total: counts this run's matches", z.over_total(lead, {"amount": 100}, pays, extra=50))
+
+# credit vs link only (11/29: auto-linked Zelles never raised "paid" on bookings without a plan)
+plain = {"id": "L901", "client": "Fig Date", "total": 300, "paid": 100}
+check("credit: paid = linked -> credit", z.should_credit(plain, [{"lead_id": "L901", "amount": 100}]))
+check("credit: hand-typed paid > linked -> link only", not z.should_credit(plain, [{"lead_id": "L901", "amount": 50}]))
+check("credit: unpaid plan line -> credit", z.should_credit(dict(plain, schedule=[{"paid": False}]), []))
+check("credit: sent contract -> credit", z.should_credit(dict(plain, contract_terms={"x": 1}, contract="sent"), []))
 
 # one local render: one box ticked, deliverables, short-notice wording, signature row
 if os.environ.get("EV_CONTRACT_CONTENT_DIR") and os.path.exists(server.VENV_PY):
