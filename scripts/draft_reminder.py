@@ -2,6 +2,7 @@
 
     .venv/bin/python scripts/draft_reminder.py L000 deposit   [--dry-run]   # signed, deposit not in yet
     .venv/bin/python scripts/draft_reminder.py L000 sign      [--dry-run]   # contract sent, not signed yet
+    .venv/bin/python scripts/draft_reminder.py L000 balance   [--dry-run]   # event done, balance due before the gallery
 
 Same voice as the approved contract email (send_contract.py). Hormozi: one clear next step, the real deadline, no
 pressure tricks. Run with EV_BACKEND=supabase.
@@ -14,7 +15,31 @@ import evenv, db, evtime, mailer  # noqa: E402,F401
 from send_contract import nice_date, money  # noqa: E402
 
 
+SERVICE = {"family": "family session", "engagement_couples": "session", "wedding": "wedding", "nikkah": "nikkah",
+           "walima": "walima", "event_other": "event"}
+
+
+def balance_reminder(lead, this_year):
+    """After the event: the balance that is still open, framed around the gallery (contract: images are released
+    once the total is paid). Text-friendly: no links, short."""
+    f = ((lead.get("contract_terms") or {}).get("fields") or {})
+    first = ((f.get("first_names") or lead["client"]).replace("&", " ").split() or ["there"])[0]
+    open_ = [s for s in lead.get("schedule") or [] if not s.get("paid")]
+    if not open_: sys.exit(f"{lead['id']}: nothing unpaid on the plan")
+    owed = sum(float(s.get("amount") or 0) for s in open_)
+    event = (f.get("session_type") or SERVICE.get(lead.get("service") or "", "session")).lower()
+    day = lead.get("event")
+    when = f" on {nice_date(day, False, this_year)}" if day else ""
+    subject = "Your gallery is almost ready!"
+    body = (f"Hi {first},\n\nThank you again for having us for your {event}{when}! Your photos are being edited and your gallery "
+            f"is coming together beautifully.\n\nJust a friendly reminder that the remaining balance of {money(owed)} is due before "
+            f"the gallery is delivered. You can send it by Zelle like before; please put your name in the memo.\n\n"
+            f"Once it's in, we'll send your gallery over as soon as it's ready. If you have any questions, just let me know!\n\nEman\nEmanant Visuals\n")
+    return (lead.get("src_email") or f.get("client_email") or "").strip(), subject, body
+
+
 def reminder(lead, kind, this_year):
+    if kind == "balance": return balance_reminder(lead, this_year)
     t = lead["contract_terms"]; f = t["fields"]
     words = [w for w in (f.get("first_names") or f.get("client_names") or "").replace("&", " ").split()
              if w.rstrip(".").lower() not in ("dr", "mr", "mrs", "ms", "miss")]
@@ -47,10 +72,10 @@ def reminder(lead, kind, this_year):
 
 
 def main():
-    ap = argparse.ArgumentParser(); ap.add_argument("lead_id"); ap.add_argument("kind", choices=["deposit", "sign"]); ap.add_argument("--dry-run", action="store_true")
+    ap = argparse.ArgumentParser(); ap.add_argument("lead_id"); ap.add_argument("kind", choices=["deposit", "sign", "balance"]); ap.add_argument("--dry-run", action="store_true")
     a = ap.parse_args()
     lead = next((l for l in db.load()["leads"] if l.get("id") == a.lead_id), None)
-    if not lead or not lead.get("contract_terms"): sys.exit(f"{a.lead_id}: no lead with a contract")
+    if not lead or (a.kind != "balance" and not lead.get("contract_terms")): sys.exit(f"{a.lead_id}: no lead with a contract")
     if a.kind == "sign" and lead.get("contract") != "sent": sys.exit(f"{a.lead_id}: contract is {lead.get('contract')}, not waiting for a signature")
     to, subject, body = reminder(lead, a.kind, evtime.today_ct().year)
     if "@" not in to: sys.exit(f"{a.lead_id}: no client email")
