@@ -11,6 +11,7 @@ import { OPTS } from "@/lib/lead-options";
 import { CloseLead } from "./close";
 import { staleWhy } from "@/lib/stale";
 import { PlanEditor } from "./plan";
+import { UploadSigned } from "./upload-signed";
 
 async function Detail({ params, searchParams }: { params: Promise<{ id: string }>; searchParams: Promise<{ from?: string }> }) {
   const { id } = await params;
@@ -107,6 +108,7 @@ async function Detail({ params, searchParams }: { params: Promise<{ id: string }
           </ul>
         </Section>
       )}
+      {["booked", "completed", "open"].includes(l.status) && l.contract !== "n/a" && <UploadSigned id={l.id} hasSigned={docs.some((d) => d.kind === "signed")} />}
       {l.email && <p className="mt-4 text-center text-[15px]"><a href={`mailto:${l.email}`} className="text-[var(--accent)]">{l.email}</a></p>}
       {["open", "booked", "unanswered"].includes(l.status) && (
         <Link href={`/leads/${l.id}/contract`} className="btn mt-4 w-full">📄 {l.contract && !["n/a", "unknown"].includes(l.contract) ? "Re-create contract" : "Create contract"}</Link>

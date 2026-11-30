@@ -428,6 +428,32 @@ class H(BaseHTTPRequestHandler):
                     fp = os.path.join(os.path.expanduser(os.environ.get("EV_DOCS_DIR", "~/Documents/Emanant Visuals")), sub)
                     os.makedirs(fp, exist_ok=True); subprocess.run(["open", fp])
                     return self._send(200, "{}")
+                if self.path == "/api/contract/upload-signed":   # Ibrahim 11/29: a contract signed outside DocuSeal (iMessage, paper)
+                    lead = next((l for l in d["leads"] if l.get("id") == body.get("id")), None)
+                    if not lead: return self._send(404, "lead not found", "text/plain")
+                    ext = os.path.splitext(str(body.get("filename") or ""))[1].lower()
+                    if ext not in (".pdf", ".jpg", ".jpeg", ".png"): return self._send(400, "PDF, JPG or PNG only", "text/plain")
+                    import base64, binascii
+                    try: data = base64.b64decode(str(body.get("data") or ""), validate=True)
+                    except (binascii.Error, ValueError): return self._send(400, "file could not be read", "text/plain")
+                    if not 100 <= len(data) <= 3_300_000: return self._send(400, "file is empty or too big (max about 3 MB): email it instead", "text/plain")
+                    magic = {".pdf": (b"%PDF",), ".png": (b"\x89PNG",), ".jpg": (b"\xff\xd8",), ".jpeg": (b"\xff\xd8",)}[ext]
+                    if not data.startswith(magic): return self._send(400, "that file isn't really a " + ext[1:].upper(), "text/plain")
+                    t = lead.get("contract_terms") if isinstance(lead.get("contract_terms"), dict) else None
+                    if t and t.get("signed_file") and not body.get("replace"):
+                        return self._send(409, "this client already has a signed contract: choose Replace to upload a newer one", "text/plain")
+                    base = re.sub(r'[/\\:*?"<>|]', "-", (t or {}).get("name") or f"Emanant Visuals – {lead['client']}").strip()
+                    stamp = evtime.now_ct().strftime("%Y-%m-%d %H%M")
+                    os.makedirs(SIGNED, exist_ok=True)
+                    fp = os.path.join(SIGNED, f"{base} – Contract (signed, uploaded {stamp}){ext}")
+                    with open(fp, "wb") as fh: fh.write(data)
+                    rec = docstore.register([fp], "signed")[0]
+                    if not t:
+                        t = lead["contract_terms"] = {"fields": {"client_names": lead["client"]}, "name": base, "total": lead.get("total"), "source": "uploaded"}
+                    t["signed_file"] = rec; t.setdefault("signed_on", today()); t["signed_uploaded"] = today()
+                    old_c = lead.get("contract"); lead["contract"] = "signed"
+                    store(d, {"id": lead["id"], "client": lead["client"], "field": "contract", "old": old_c, "new": "signed (uploaded)"})
+                    return self._send(200, json.dumps({"ok": True, "file": os.path.basename(fp)}, ensure_ascii=False))
                 if self.path == "/api/contract/create":
                     lead = next((l for l in d["leads"] if l.get("id") == body.get("id")), None)
                     if not lead: return self._send(404, "lead not found", "text/plain")
