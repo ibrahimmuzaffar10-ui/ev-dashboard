@@ -89,6 +89,41 @@ def ct_time(d):
 
 FORM_KEYS = ("name", "email", "phone", "service", "date", "event date", "venue", "location", "guests", "budget", "message")
 
+def signed_pdf_parts(m):
+    """PDF attachments of an email, INCLUDING inline ones (11/29: two signed contracts were inline parts that an
+    attachment-only reader skipped)."""
+    out = []
+    for p in m.walk():
+        fn = p.get_filename() or ""
+        if p.get_content_type() == "application/pdf" or fn.lower().endswith(".pdf"):
+            data = p.get_payload(decode=True)
+            if data and data.startswith(b"%PDF"): out.append((fn or "contract.pdf", data))
+    return out
+
+def file_signed_contracts(m, lead):
+    """A client emailed a PDF that looks like a signed contract (mentions a signature + the client's name): file it on
+    their page as a signed contract, labelled with its event date, and say so on the alert. Never for SHADOW runs."""
+    if SHADOW: return []
+    import base64, io
+    filed = []
+    for fn, data in signed_pdf_parts(m)[:3]:
+        try:
+            import pypdf
+            txt = " ".join((pg.extract_text() or "") for pg in pypdf.PdfReader(io.BytesIO(data)).pages[:12])
+        except Exception:
+            continue
+        toks = [t for t in re.findall(r"[a-z]{3,}", lead["client"].lower()) if t not in ("and", "the", "planner")]
+        if not (re.search(r"signature|signed|sign here", txt, re.I) and re.search(r"agreement|contract", txt, re.I) and any(t in txt.lower() for t in toks)):
+            continue
+        has = bool((lead.get("contract_terms") or {}).get("signed_file"))
+        try:
+            r = post("/api/contract/upload-signed", {"id": lead["id"], "filename": fn if fn.lower().endswith(".pdf") else fn + ".pdf",
+                                                     "data": base64.b64encode(data).decode(), "mode": "add" if has else ""})
+            filed.append(f"Signed contract filed on their page ({r.get('label') or 'no date found'}): check it")
+        except Exception as ex:
+            filed.append(f"Looks like a signed contract ({fn}) but filing failed: upload it from their page ({str(ex)[:60]})")
+    return filed
+
 def form_fields(t):
     """The website form's answers only (Formspree email): the part after "had to say:" and before the
     "Submitted <time>" footer, split on the form's own field names, so an empty message stays empty (it used to pick
@@ -299,7 +334,10 @@ def main():
         junk_ok = False
         print("junk scan skipped:", ex)
     data = json.load(urllib.request.urlopen(API + "/api/data", timeout=20))
-    known = {l["src_email"].lower(): l for l in data["leads"] if l.get("src_email")}
+    known = {}
+    for l in data["leads"]:          # a client writes from their first address, a second address, or the one on their contract
+        for a in (l.get("src_email"), l.get("alt_email"), ((l.get("contract_terms") or {}).get("fields") or {}).get("client_email")):
+            if a and a.strip(): known.setdefault(a.strip().lower(), l)
     ignore = [x.lower() for x in data.get("ignore_senders", [])]
     watching = set(x.lower() for x in data.get("watch_senders", []))
     FREE = {"gmail.com", "googlemail.com", "yahoo.com", "ymail.com", "hotmail.com", "outlook.com", "live.com", "msn.com", "icloud.com",
@@ -368,6 +406,8 @@ def main():
             l = known[frm]
             m = email.message_from_bytes(raw(e["id"], "Junk" if e.get("junk") else "Inbox"), policy=policy.default)
             body = re.split(r"\sOn .{5,80} wrote:", text_of(m))[0][:FULL].strip()
+            filed = file_signed_contracts(m, l)
+            if filed: body = "📎 " + "; ".join(filed) + "\n\n" + body
             post("/api/alert-new", {"type": "client_email", "title": f"Email from {l['client']}", "detail": (subj + " — " + body).strip(" —"), "email_id": key, "from_email": frm, "lead_id": l["id"], "at": when})
             notify("Client emailed", f"{l['client']}: {subj}")
         elif not NOISE.search(frm) and not blocked(frm):

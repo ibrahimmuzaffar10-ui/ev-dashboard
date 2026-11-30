@@ -1,6 +1,6 @@
 """Contract + payment-matching checks (pure functions and one local render; no database writes, no email).
 
-    EV_BACKEND=supabase .venv/bin/python scripts/test_contracts.py     (expect: 37/37 ALL PASS; reads nothing live)
+    EV_BACKEND=supabase .venv/bin/python scripts/test_contracts.py     (expect: 41/41 ALL PASS; reads nothing live)
 
 Uses made-up people only. The render check needs the contract wording (EV_CONTRACT_CONTENT_DIR) and the
 renderer Python (EV_PYTHON); it is skipped where those are missing.
@@ -76,6 +76,33 @@ check("form: empty message stays empty (no footer)", f1.get("message") == "" and
 f2 = watch.form_fields("had to say: name: Fig Date email: " + "f" + "@" + "x.test" + " service: Walima message: Dec 5 at the hall. Time: 5pm &amp; after" + foot)
 check("form: colon inside message kept, entities decoded", f2.get("message") == "Dec 5 at the hall. Time: 5pm & after")
 check("form: name parsed", f2.get("name") == "Fig Date")
+
+# client emails back a signed contract as an INLINE pdf (11/29 miss): found and filed; unsigned/other PDFs ignored
+from email.message import EmailMessage  # noqa: E402
+def tiny_pdf(text):
+    body = f"BT /F1 12 Tf 50 750 Td ({text}) Tj ET".encode()
+    objs = [b"<< /Type /Catalog /Pages 2 0 R >>", b"<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+            b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents 4 0 R /Resources << /Font << /F1 5 0 R >> >> >>",
+            b"<< /Length %d >>stream\n" % len(body) + body + b"\nendstream", b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>"]
+    out, offs = b"%PDF-1.4\n", []
+    for i, o in enumerate(objs, 1): offs.append(len(out)); out += b"%d 0 obj\n" % i + o + b"\nendobj\n"
+    x = len(out); out += b"xref\n0 %d\n0000000000 65535 f \n" % (len(objs) + 1) + b"".join(b"%010d 00000 n \n" % o for o in offs)
+    return out + b"trailer << /Size %d /Root 1 0 R >>\nstartxref\n%d\n%%%%EOF" % (len(objs) + 1, x)
+def mail(pdf, inline=True):
+    m = EmailMessage(); m["Subject"] = "Re: Xmas"; m.set_content("Here you go!")
+    m.add_attachment(pdf, maintype="application", subtype="pdf", filename="Package.pdf", disposition="inline" if inline else "attachment")
+    return m
+check("inline pdf is found", len(watch.signed_pdf_parts(mail(tiny_pdf("x")))) == 1)
+calls = []
+watch.post = lambda path, body: (calls.append((path, body["id"], body["mode"])), {"label": "Dec 5, 2026"})[1]
+watch.SHADOW = False
+lead = {"id": "L902", "client": "Fig Date", "contract_terms": {}}
+out = watch.file_signed_contracts(mail(tiny_pdf("Agreement Client Signature Fig Date 12/05/2026")), lead)
+check("signed contract from the client gets filed", calls == [("/api/contract/upload-signed", "L902", "")] and "Dec 5, 2026" in out[0])
+calls.clear(); watch.file_signed_contracts(mail(tiny_pdf("Pricing guide 2027 packages")), lead)
+check("a non-contract PDF is not filed", calls == [])
+calls.clear(); watch.file_signed_contracts(mail(tiny_pdf("Agreement Client Signature Other Person")), lead)
+check("someone else's contract is not filed", calls == [])
 
 # one local render: one box ticked, deliverables, short-notice wording, signature row
 if os.environ.get("EV_CONTRACT_CONTENT_DIR") and os.path.exists(server.VENV_PY):
