@@ -2,7 +2,10 @@
 and keeps a copy in Eman's Sent folder). The wording is the approved standard (Ibrahim, 11/23): only the client's
 first name, event, date, deposit, link and sign-by date change.
 
-    .venv/bin/python scripts/send_contract.py L000 https://docuseal.com/s/XXXX [--dry-run] [--resend]
+    .venv/bin/python scripts/send_contract.py L000 https://docuseal.com/s/XXXX [--draft] [--dry-run] [--resend]
+
+--draft (11/30 default while DocuSeal is on the free plan): the same email goes into Eman's Mail **Drafts** instead of
+being sent, so she checks it and taps Send. Without --draft it is sent straight to the client.
 
 Marks the lead's contract as "sent" and keeps the link on the contract record. The payment plan goes on the books
 when the deposit arrives (zelle_import) or the contract is signed, never before (unsigned = not money due).
@@ -50,9 +53,20 @@ def contract_email(terms, link, this_year):
     return (f.get("client_email") or "").strip(), subject, body
 
 
+def deliver(to, subject, body, draft):
+    """Eman's Drafts (draft=True) or the outbox (sent by the Mac). Returns what happened, for the lead's note."""
+    if draft:
+        import mailer
+        mailer.save_draft(mailer.build(to, subject, body))
+        return "contract link email is in Eman's Drafts (she taps Send)"
+    db.outbox_enqueue(to, subject, body)       # joins this save's transaction: queued only if the save commits
+    return "contract link emailed to the client"
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("lead_id"); ap.add_argument("link"); ap.add_argument("--dry-run", action="store_true")
+    ap.add_argument("--draft", action="store_true", help="put the email in Eman's Drafts instead of sending it")
     ap.add_argument("--resend", action="store_true", help="send again although this contract was already sent")
     a = ap.parse_args()
     if not a.link.startswith("https://docuseal.com/s/"):
@@ -79,12 +93,13 @@ def main():
         print(f"To: {to}\nSubject: {subject}\n\n{body}")
         if a.dry_run:
             return
+        what = deliver(to, subject, body, a.draft)
         t["docuseal_link"] = a.link; t["sent_on"] = evtime.today_ct().isoformat()
+        if a.draft: t["sent_via"] = "eman_drafts"
         lead["contract"] = "sent"
-        lead["action_note"] = f"{evtime.today_ct().isoformat()}: contract link emailed to the client; waiting for signature + deposit."
-        db.outbox_enqueue(to, subject, body)       # joins this save's transaction: queued only if the save commits
+        lead["action_note"] = f"{evtime.today_ct().isoformat()}: {what}; waiting for signature + deposit."
         db.store(d)
-    print("queued")
+    print("in Eman's Drafts" if a.draft else "queued")
 
 
 if __name__ == "__main__":

@@ -3,7 +3,7 @@ import { redirect } from "next/navigation";
 import { revalidatePath } from "next/cache";
 import { oldApi } from "@/lib/bridge";
 
-export type Result = { ok: boolean; msg: string };
+export type Result = { ok: boolean; msg: string; id?: string };
 const fail = (e: unknown): Result => ({ ok: false, msg: e instanceof Error ? e.message : "Not saved" });
 
 // One field at a time, through the current dashboard's validation (same rules, same allowed values)
@@ -43,6 +43,23 @@ export async function createContract(body: ContractBody): Promise<Result> {
     revalidatePath(`/leads/${body.id}`);
     return r.mailed === true ? { ok: true, msg: "Contract draft made · emailed to Eman to review (sent by the Mac)" } : { ok: true, msg: `Draft saved, but the email failed: ${r.mailed}` };
   } catch (e) { return fail(e); }
+}
+
+// "+ New contract" (11/30): a client who isn't in HQ yet. Adds them as a lead, then makes the contract the same way
+// as on a client's page. If the contract step fails, the client is still saved and the message links to them.
+export type NewClient = { client: string; channel: string; service: string; src_email: string; notes: string };
+export async function createNewContract(who: NewClient, body: Omit<ContractBody, "id">): Promise<Result> {
+  let id = "";
+  try {
+    const r = await oldApi<{ lead: { id: string } }>("/api/add", {
+      client: who.client.trim(), channel: who.channel.trim(), service: who.service || "unknown", src_email: who.src_email.trim(),
+      notes: who.notes.trim().slice(0, 1000), status: "open", ...(body.days[0]?.date ? { event: body.days.map((d) => d.date).filter(Boolean).sort()[0] } : {}),
+    });
+    id = r.lead.id;
+  } catch (e) { return fail(e); }
+  revalidatePath("/leads");
+  const r = await createContract({ ...body, id });
+  return r.ok ? { ...r, id } : { ok: false, id, msg: `Client saved, but the contract wasn't made: ${r.msg}. Open the client and try Create contract again.` };
 }
 
 export async function schedule(id: string, payload: { action: "add" | "update" | "delete"; index?: number; label?: string; amount?: number; due?: string; paid?: boolean }): Promise<Result> {

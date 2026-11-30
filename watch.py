@@ -89,24 +89,6 @@ def ct_time(d):
 
 FORM_KEYS = ("name", "email", "phone", "service", "date", "event date", "venue", "location", "guests", "budget", "message")
 
-INTAKE_QUESTIONS = ("Multi-day: one line per day", "Start – end time", "Day-of contact (name + phone)", "If privacy: charged or complimentary?",
-                    "Already paid anything? (amount + date)", "Travel fee (outside Greater Houston only)", "Venue / entry fees (if any)")
-
-def intake_answers(m):
-    """The intake form email's answers as {question: answer}, in order (multi-line answers are indented 4 spaces)."""
-    t = ""
-    for p in m.walk():
-        if p.get_content_type() == "text/plain": t += p.get_content()
-    out, cur = {}, None
-    for line in t.splitlines():
-        if line.startswith("    ") and cur: out[cur] += "\n" + line.strip(); continue
-        k = next((q for q in INTAKE_QUESTIONS if line.startswith(q + ": ")), None)   # titles may contain ":" themselves
-        if k: cur = k; out[k] = line[len(k) + 2:].strip(); continue
-        mm = re.match(r"^([^:]{2,80}):\s(.*)$", line)
-        if mm and not line.startswith(("Contract intake", "Submitted", "— EV-INTAKE")):
-            cur = mm.group(1).strip(); out[cur] = mm.group(2).strip()
-    return out
-
 def signed_pdf_parts(m):
     """PDF attachments of an email, INCLUDING inline ones (11/29: two signed contracts were inline parts that an
     attachment-only reader skipped)."""
@@ -391,26 +373,6 @@ def main():
             else:
                 post("/api/alert-new", {"type": "contract_signed", "title": "DocuSeal: signed contract (match needed)", "detail": subj + " — couldn't tell which client; set their Contract to Signed in the dashboard.", "email_id": key, "at": when})
                 notify("Signed contract received", subj)
-        elif subj.startswith("[EV Intake]"):
-            # Eman's Google Form "Contract Intake" (11/30): every answer of one client, emailed by the form's script.
-            m = email.message_from_bytes(raw(e["id"], "Junk" if e.get("junk") else "Inbox"), policy=policy.default); t = text_of(m)
-            if "EV-INTAKE-V1" not in t: return "skipped"
-            ans = intake_answers(m)
-            who = ans.get("Client full name(s)") or subj[12:].split(" – ")[0] or "New client"
-            cem = (ans.get("Email") or "").strip().lower()
-            day = ans.get("Event date (one-day events)", "")
-            multi = ans.get("Multi-day: one line per day", "")
-            match = [l for l in data["leads"] if cem and cem in ((l.get("src_email") or "").lower(), (l.get("alt_email") or "").lower())] or \
-                    [l for l in data["leads"] if l["client"].strip().lower() == who.strip().lower() and l.get("status") in ("unanswered", "open", "booked")]
-            detail = "Contract details from Eman's intake form. Open the client → Create contract (or tell Claude).\n\n" + \
-                     "\n".join(f"{k}: {v}" for k, v in ans.items())
-            body = {"type": "intake", "title": f"Contract details ready: {who}", "detail": detail[:3200], "email_id": key, "from_email": cem, "at": when}
-            if match: body["lead_id"] = match[0]["id"]
-            else:
-                body["create_lead"] = {"client": who, "channel": ans.get("How did they reach us?") or "Intake form", "src_email": cem,
-                                       "notes": f"Intake form {when[:10]}: " + "; ".join(f"{k}: {v}" for k, v in ans.items())[:900],
-                                       "event": day if re.match(r"^\d{4}-\d{2}-\d{2}$", day) else "", "event_text": (day or multi.split("\n")[0])[:120]}
-            post("/api/alert-new", body); notify("Contract details ready", who)
         elif "formspree" in frm and not subj.lower().startswith("new submission"):
             return "skipped"  # Formspree account mail (verification etc.), not an inquiry  # leak-check: allow: the app word "inquiry" (default lead name), not client data
         elif "formspree" in frm:

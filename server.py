@@ -524,7 +524,7 @@ class H(BaseHTTPRequestHandler):
                     store(d, {"id": lead["id"], "client": lead["client"], "field": "contract_terms", "old": None, "new": name})
                     try:
                         send_mail(FROM_EMAIL, f"[Emanant HQ] Contract draft to review: {name}",
-                                  f"Contract draft for {lead['client']} is attached (PDF to review, Word to edit).\n\nSign-by date: {pretty(sign_by)} (7 days, or the day before the event if that is sooner). Create the contract on the day you send it, so the 7 days count from sending.\n\nNext:\n1. Review and edit if needed.\n2. Upload the PDF to DocuSeal, place the signature/date fields, and send it to the client.\n3. In the dashboard, set Contract → Sent.\nWhen DocuSeal emails you the signed copy, the dashboard marks it Signed and starts the payment plan automatically.\n\n— Emanant HQ", attachments=files)
+                                  f"Contract draft for {lead['client']} is attached (PDF to review, Word to edit).\n\nSign-by date: {pretty(sign_by)} (7 days, or the day before the event if that is sooner). Create the contract on the day you send it, so the 7 days count from sending.\n\nNext:\n1. Check it. If anything needs changing, tell Ibrahim (he re-creates it in the app).\n2. Ibrahim/Claude make the DocuSeal signing link and put the client email (with the link) in your Mail Drafts.\n3. Open Drafts, check it, tap Send.\nWhen DocuSeal emails you the signed copy, the dashboard marks it Signed and starts the payment plan automatically.\n\n— Emanant HQ", attachments=files)
                         mailed = True
                     except Exception as ex:
                         mailed = str(ex)

@@ -23,6 +23,7 @@ results, procs = [], []
 FIELDS = {k: f"TEST {k}" for k in ("addons", "client_address", "client_email", "client_phone", "coverage_hours", "day_of_contact",
                                      "image_estimate", "inclusions", "locations", "package_name", "photographers", "privacy_option",
                                      "session_type", "travel_fee")}
+FIELDS["privacy_option"] = "Standard usage"   # must be a real option: the renderer refuses anything else (11/27)
 FIELDS.update({"client_names": "TEST Client", "first_names": "TEST", "city_state": "Houston, TX", "start_time": "4:00 PM", "end_time": "10:00 PM"})  # leak-check: allow: the business's home city as a generic TEST placeholder
 
 

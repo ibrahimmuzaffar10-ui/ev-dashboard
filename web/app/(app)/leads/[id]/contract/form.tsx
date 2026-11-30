@@ -1,7 +1,7 @@
 "use client";
 import { useMemo, useState, useTransition } from "react";
 import Link from "next/link";
-import { createContract, type ContractBody, type Result } from "../../actions";
+import { createContract, createNewContract, type ContractBody, type Result } from "../../actions";
 
 type Day = ContractBody["days"][number];
 type Plan = { label: string; amount: string; due: string };
@@ -10,9 +10,12 @@ const small = "w-full rounded-lg border border-[var(--line)] bg-[var(--bg)] px-2
 const num = (v: string) => Number(String(v).replace(/[$,\s]/g, ""));
 const minus = (iso: string, n: number) => { const d = new Date(iso + "T12:00:00Z"); d.setUTCDate(d.getUTCDate() - n); return d.toISOString().slice(0, 10); };
 
-export function ContractForm({ id, client, init, days0, privacy }: {
-  id: string; client: string; init: Record<string, string>; days0: Day[]; privacy: string[];
+// id "" = "+ New contract": the client isn't in HQ yet; they are added first (service, how they found us, notes).
+export function ContractForm({ id, client, init, days0, privacy, services }: {
+  id: string; client: string; init: Record<string, string>; days0: Day[]; privacy: string[]; services?: Record<string, string>;
 }) {
+  const [made, setMade] = useState("");          // a new client already saved by an earlier try: never add them twice
+  const isNew = !id && !made;
   const [f, setF] = useState<Record<string, string>>(init);
   const [days, setDays] = useState<Day[]>([...days0, ...Array(Math.max(0, 2 - days0.length)).fill(0).map(() => ({ event: "", date: "", start: "", end: "", hours: "" }))].slice(0, 4));
   const [plan, setPlan] = useState<Plan[]>(() => {
@@ -40,14 +43,27 @@ export function ContractForm({ id, client, init, days0, privacy }: {
     if (!num(f.total) || Number.isNaN(num(f.retainer))) return setMsg({ ok: false, msg: "Enter the total and the retainer" });
     const fields = Object.fromEntries(["client_names", "first_names", "client_phone", "client_email", "client_address", "session_type", "city_state", "locations", "day_of_contact",
       "package_name", "image_estimate", "coverage_hours", "photographers", "inclusions", "addons", "privacy_option", "travel_fee"].map((k) => [k, (f[k] || (k === "privacy_option" ? privacy[0] : "")).trim()]));
-    start(async () => setMsg(await createContract({ id, fields, total: num(f.total), retainer: num(f.retainer),
-      days: days.filter((d) => d.date), plan: plan.filter((p) => p.amount).map((p) => ({ ...p, amount: num(p.amount) })) })));
+    const body = { fields, total: num(f.total), retainer: num(f.retainer),
+      days: days.filter((d) => d.date), plan: plan.filter((p) => p.amount).map((p) => ({ ...p, amount: num(p.amount) })) };
+    if (isNew && !days.some((d) => d.date)) return setMsg({ ok: false, msg: "Add at least one event day" });
+    start(async () => {
+      const r = isNew
+        ? await createNewContract({ client: f.client_names, channel: f.channel || "", service: f.service || "unknown", src_email: f.client_email || "", notes: f.notes || "" }, body)
+        : await createContract({ id: id || made, ...body });
+      if (r.id) setMade(r.id);
+      setMsg(r);
+    });
   };
+  const leadId = id || made;
   if (msg?.ok) return (
     <div className="card mt-4 space-y-3 p-5 text-center">
       <div className="text-3xl">📄</div><p className="font-medium">{msg.msg}</p>
-      <p className="text-sm text-[var(--muted)]">Next: Eman reviews it, uploads the PDF to DocuSeal and sends it; then set Contract → Sent.</p>
-      <Link href={`/leads/${id}`} className="btn btn-primary w-full">Back to {client}</Link>
+      <ol className="space-y-1 text-left text-sm text-[var(--muted)]">
+        <li>1. Check the PDF (on the client&apos;s page under Documents, and in Eman&apos;s email).</li>
+        <li>2. Tell Claude: <b className="text-[var(--ink)]">“make the DocuSeal link for {f.client_names || client}”</b>. Claude makes the signing link and puts the client email in Eman&apos;s Drafts.</li>
+        <li>3. Eman opens Mail → Drafts, checks it, taps Send.</li>
+      </ol>
+      <Link href={`/leads/${leadId}`} className="btn btn-primary w-full">Open {f.client_names || client}</Link>
     </div>
   );
   return (
@@ -57,6 +73,14 @@ export function ContractForm({ id, client, init, days0, privacy }: {
         {T("client_names", "Name(s) on the contract *")}{T("first_names", "First names (file name)", "e.g. Sara & Ali")}
         <div className="grid grid-cols-2 gap-3">{T("client_phone", "Phone")}{T("client_email", "Email")}</div>
         {T("client_address", "Mailing address")}
+        {!id && services && <div className="grid grid-cols-2 gap-3">
+          <label className="block text-sm text-[var(--muted)]">Type (for HQ)
+            <select value={f.service || ""} onChange={(e) => set("service", e.target.value)} className={input + " mt-1"}>
+              <option value="">Choose…</option>{Object.entries(services).map(([k, v]) => <option key={k} value={k}>{v}</option>)}
+            </select>
+          </label>
+          {T("channel", "How they found us", "Instagram, referral…")}
+        </div>}
       </div>
       <div className="card space-y-3 p-4">
         <h2 className="font-semibold">Event</h2>
@@ -81,7 +105,7 @@ export function ContractForm({ id, client, init, days0, privacy }: {
         <div className="grid grid-cols-2 gap-3">{T("package_name", "Package")}{T("image_estimate", "Estimated images")}</div>
         <div className="grid grid-cols-2 gap-3">{T("coverage_hours", "Coverage hours (total)")}{T("photographers", "Photographers")}</div>
         {T("inclusions", "Included", "Inspiration board, timeline coordination…")}
-        <div className="grid grid-cols-2 gap-3">{T("addons", "Add-ons")}
+        <div className="grid grid-cols-2 gap-3">{T("addons", "Add-ons (with prices)", "Short film + its price, or None")}
           <label className="block text-sm text-[var(--muted)]">Privacy package
             <select value={f.privacy_option || privacy[0]} onChange={(e) => set("privacy_option", e.target.value)} className={input + " mt-1"}>{privacy.map((p) => <option key={p}>{p}</option>)}</select>
           </label>
@@ -103,7 +127,13 @@ export function ContractForm({ id, client, init, days0, privacy }: {
           </div>
         ))}
       </div>
-      {msg && !msg.ok && <p role="alert" className="text-center text-sm text-[var(--red)]">{msg.msg}</p>}
+      {!id && <div className="card space-y-2 p-4">
+        <h2 className="font-semibold">Notes</h2>
+        <label className="block text-sm text-[var(--muted)]">For HQ only (not printed in the contract)
+          <textarea rows={3} value={f.notes || ""} placeholder="Things promised on the call, family details, referral…" onChange={(e) => set("notes", e.target.value)} className={input + " mt-1"} />
+        </label>
+      </div>}
+      {msg && !msg.ok && <p role="alert" className="text-center text-sm text-[var(--red)]">{msg.msg}{msg.id && <> · <Link className="underline" href={`/leads/${msg.id}`}>open the client</Link></>}</p>}
       <button className="btn btn-primary w-full py-3 text-base" disabled={pending} onClick={submit}>{pending ? "Making the contract… (up to 30 s)" : "Create & email draft to Eman"}</button>
       <p className="text-center text-xs text-[var(--muted)]">Same template as the dashboard. Sign-by date = 7 days from today.</p>
     </div>

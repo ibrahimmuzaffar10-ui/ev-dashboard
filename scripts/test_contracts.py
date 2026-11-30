@@ -1,6 +1,6 @@
 """Contract + payment-matching checks (pure functions and one local render; no database writes, no email).
 
-    EV_BACKEND=supabase .venv/bin/python scripts/test_contracts.py     (expect: 41/41 ALL PASS; reads nothing live)
+    EV_BACKEND=supabase .venv/bin/python scripts/test_contracts.py     (expect: 43/43 ALL PASS; reads nothing live)
 
 Uses made-up people only. The render check needs the contract wording (EV_CONTRACT_CONTENT_DIR) and the
 renderer Python (EV_PYTHON); it is skipped where those are missing.
@@ -48,6 +48,20 @@ check("email: sign-by in subject + body", "sign by Nov 30" in subj and "Please s
 check("email: deposit amount", "the " + "$" + "10 deposit" in body)
 t3 = dict(terms, fields=dict(terms["fields"], first_names="Dr. Test"))
 check("email: title skipped", sc.contract_email(t3, "x", 2026)[2].startswith("Hi Test,"))
+
+# --draft (free DocuSeal plan): the approved email goes to Eman's Drafts, never sent and never queued
+import types  # noqa: E402
+got = []
+sys.modules["mailer"] = types.SimpleNamespace(build=lambda to, s_, b: ("MSG", to, s_), save_draft=lambda m: got.append(("draft", m)))
+real_q = sc.db.outbox_enqueue
+sc.db.outbox_enqueue = lambda to, s_, b: got.append(("outbox", to))
+try:
+    w = sc.deliver("c" + "@" + "x.test", "S", "B", True)
+    check("draft: saved in Eman's Drafts only", got == [("draft", ("MSG", "c" + "@" + "x.test", "S"))] and "Drafts" in w)
+    got.clear(); sc.deliver("c" + "@" + "x.test", "S", "B", False)
+    check("no --draft: queued to the client (outbox), no draft", got == [("outbox", "c" + "@" + "x.test")])
+finally:
+    sc.db.outbox_enqueue = real_q; sys.modules.pop("mailer", None)
 
 # Zelle matching: one person's name at a time; never above the booking total
 lead = {"id": "L900", "client": "Kiwi Lime & Mango Y (planner Plum)", "total": 300, "contract_terms": {"fields": {"client_names": "Kiwi Lime"}}}
