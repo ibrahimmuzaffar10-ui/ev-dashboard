@@ -1,6 +1,6 @@
 """Contract + payment-matching checks (pure functions and one local render; no database writes, no email).
 
-    EV_BACKEND=supabase .venv/bin/python scripts/test_contracts.py     (expect: 34/34 ALL PASS; reads nothing live)
+    EV_BACKEND=supabase .venv/bin/python scripts/test_contracts.py     (expect: 37/37 ALL PASS; reads nothing live)
 
 Uses made-up people only. The render check needs the contract wording (EV_CONTRACT_CONTENT_DIR) and the
 renderer Python (EV_PYTHON); it is skipped where those are missing.
@@ -67,6 +67,15 @@ check("credit: paid = linked -> credit", z.should_credit(plain, [{"lead_id": "L9
 check("credit: hand-typed paid > linked -> link only", not z.should_credit(plain, [{"lead_id": "L901", "amount": 50}]))
 check("credit: unpaid plan line -> credit", z.should_credit(dict(plain, schedule=[{"paid": False}]), []))
 check("credit: sent contract -> credit", z.should_credit(dict(plain, contract_terms={"x": 1}, contract="sent"), []))
+
+# website form (Formspree) reader: answers only, never the footer
+import watch  # noqa: E402
+foot = " Submitted 03:15 AM - 29 November 2026 --- You are receiving this because you confirmed this email address on Formspree."
+f1 = watch.form_fields("Here's what they had to say: name: Fig Date email: " + "f" + "@" + "x.test" + " service: Wedding message:" + foot)
+check("form: empty message stays empty (no footer)", f1.get("message") == "" and f1.get("service") == "Wedding")
+f2 = watch.form_fields("had to say: name: Fig Date email: " + "f" + "@" + "x.test" + " service: Walima message: Dec 5 at the hall. Time: 5pm &amp; after" + foot)
+check("form: colon inside message kept, entities decoded", f2.get("message") == "Dec 5 at the hall. Time: 5pm & after")
+check("form: name parsed", f2.get("name") == "Fig Date")
 
 # one local render: one box ticked, deliverables, short-notice wording, signature row
 if os.environ.get("EV_CONTRACT_CONTENT_DIR") and os.path.exists(server.VENV_PY):

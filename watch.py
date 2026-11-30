@@ -87,6 +87,25 @@ def ct_time(d):
         return (d or "")[:16].replace("T", " ")
 
 
+FORM_KEYS = ("name", "email", "phone", "service", "date", "event date", "venue", "location", "guests", "budget", "message")
+
+def form_fields(t):
+    """The website form's answers only (Formspree email): the part after "had to say:" and before the
+    "Submitted <time>" footer, split on the form's own field names, so an empty message stays empty (it used to pick
+    up the footer) and a colon inside the message ("Time: 5pm") doesn't cut it off. HTML entities decoded."""
+    body = re.split(r"had to say:\s*", t, maxsplit=1)[-1]
+    body = re.split(r"\s*Submitted \d{1,2}:\d{2}\s*[AP]M\b", body, maxsplit=1)[0]
+    keys = "|".join(re.escape(k) for k in FORM_KEYS)
+    out = {}
+    marks = list(re.finditer(rf"(?:^|\s)({keys}):\s*", body, re.I))
+    for i, mk in enumerate(marks):
+        k = mk.group(1).lower()
+        if k in out: continue                     # first occurrence = the form field; later "name:" is message text
+        end = len(body) if k == "message" else (marks[i + 1].start() if i + 1 < len(marks) else len(body))
+        out[k] = html.unescape(body[mk.end():end]).strip()
+        if k == "message": break                  # the message is the last field: everything after belongs to it
+    return out
+
 def field(t, name):
     m = re.search(rf"\b{name}:\s*(.+?)(?=\s+\w+:\s|\s+Submitted\b|$)", t, re.I)
     return m.group(1).strip() if m else ""
@@ -320,8 +339,11 @@ def main():
             return "skipped"  # Formspree account mail (verification etc.), not an inquiry  # leak-check: allow: the app word "inquiry" (default lead name), not client data
         elif "formspree" in frm:
             m = email.message_from_bytes(raw(e["id"], "Junk" if e.get("junk") else "Inbox"), policy=policy.default); t = text_of(m)
-            rt = getaddresses([m.get("Reply-To", "")]); cem = (rt[0][1] if rt else field(t, "email")).lower()
-            cname = field(t, "name") or cem; svc = field(t, "service"); msg = field(t, "message")
+            ff = form_fields(t)
+            rt = getaddresses([m.get("Reply-To", "")]); cem = (rt[0][1] if rt else ff.get("email", "")).lower()
+            cname = ff.get("name") or cem; svc = ff.get("service", "")
+            extra = " · ".join(f"{k.capitalize()}: {v}" for k, v in ff.items() if k not in ("name", "email", "service", "message") and v)
+            msg = (ff.get("message") or "(no message written on the form)") + (f" · {extra}" if extra else "")
             body = {"type": "new_inquiry", "title": f"New website inquiry: {cname}", "detail": f"{svc} — {msg}"[:FULL] + call_tip(svc, msg), "email_id": key, "from_email": cem, "at": when,  # leak-check: allow: the app word "inquiry" (default lead name), not client data
                     "create_lead": {"client": cname, "channel": "Website form", "src_email": cem, "notes": f"{svc}: {msg}"[:900], "event_text": ""}}
             post("/api/alert-new", body); notify("New website inquiry", f"{cname}: {svc}")  # leak-check: allow: the app word "inquiry" (default lead name), not client data
