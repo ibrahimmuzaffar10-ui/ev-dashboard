@@ -7,6 +7,22 @@ import { PageTitle, Skeleton } from "@/components/page-title";
 import { Match, Unsort } from "./match";
 import { MoneyTabs } from "./tabs";
 
+
+function Tile({ title, got, of, note, plain, count, warn }: { title: string; got: number; of?: number; note: string; plain?: boolean; count?: boolean; warn?: boolean }) {
+  const pct = of && of > 0 ? Math.min(100, (got / of) * 100) : null;
+  return (
+    <div className="card p-4">
+      <div className="text-[12px] text-[var(--muted)]">{title}</div>
+      <div className="mt-0.5 flex items-baseline gap-1 tabular-nums">
+        <span className="text-2xl font-semibold">{count ? got : money(got)}</span>
+        {!plain && !count && of !== undefined && of > got + 0.5 && <span className="text-[13px] text-[var(--muted)]">/ {money(of)}</span>}
+      </div>
+      {pct !== null && of! > got + 0.5 && <div className="mt-1.5 h-1 overflow-hidden rounded-full bg-[var(--panel-2)]" aria-hidden><div className="h-full rounded-full" style={{ width: `${pct}%`, background: "var(--green)" }} /></div>}
+      <div className="mt-1 text-[11.5px] leading-snug" style={{ color: warn ? "var(--red)" : "var(--muted)" }}>{note}</div>
+    </div>
+  );
+}
+
 type Row = { l: Lead; g: Ledger; next?: Installment; first: string | null };
 function BookingList({ rows, today }: { rows: Row[]; today: string }) {
   return (
@@ -64,14 +80,38 @@ async function Money() {
   // labels tell same-name clients apart with the event and its date
   const owing = [...unpaid, ...partly]
     .map((b) => ({ id: b.l.id, label: [b.l.client, b.what, b.first ? day(b.first, { month: "short", day: "numeric", year: "numeric" }) : null, b.g.total === null ? "total not set" : `${money(b.g.left)} left`].filter(Boolean).join(" · ") }));
+  // what is still owed, and WHEN: each booking's open balance lands on its next unpaid due date (no plan: its first event day)
+  const monthName = new Date(today + "T12:00:00").toLocaleDateString("en-US", { month: "long" });
+  const lastDay = new Date(Number(year), Number(month.slice(5, 7)), 0).getDate();
+  let dueMonth = 0, dueYear = 0, leftLater = 0, overdueAmt = 0;
+  for (const b of bookings) {
+    if (b.g.complete || b.g.total === null || b.g.left <= 0.005) continue;
+    const planOpen = inst.filter((i) => i.leadId === b.l.id && !i.paid);
+    const parts = planOpen.length ? planOpen.map((i) => ({ amt: i.amount, due: i.due || b.first || today })) : [{ amt: b.g.left, due: b.first || today }];
+    const scale = b.g.left / Math.max(0.01, parts.reduce((a, x) => a + x.amt, 0));   // plan lines never add up to more than what's left
+    for (const x of parts) {
+      const amt = x.amt * Math.min(1, scale);
+      if (x.due < today) overdueAmt += amt;
+      if (x.due.slice(0, 7) <= month) dueMonth += amt;          // overdue counts as due this month too
+      if (x.due.slice(0, 4) <= year) dueYear += amt; else leftLater += amt;
+    }
+  }
+  const leftAll = bookings.reduce((a, b) => a + b.g.left, 0);
+  const bookedIds = new Set(booked.map((l) => l.id));
+  const bookedValue = bookings.filter((b) => bookedIds.has(b.l.id)).reduce((a, b) => a + (b.g.total || 0), 0);
+  const bookedPaid = bookings.filter((b) => bookedIds.has(b.l.id)).reduce((a, b) => a + b.g.paid, 0);
   const recent = pays.filter((p) => p.leadId).slice(0, 12);
   return (
     <>
       <div className="mt-4 grid grid-cols-2 gap-2.5">
-        <div className="card p-4"><div className="text-[12px] text-[var(--muted)]">Received this month</div><div className="text-2xl font-semibold tabular-nums">{money(thisMonth)}</div></div>
-        <div className="card p-4"><div className="text-[12px] text-[var(--muted)]">Received in {year}</div><div className="text-2xl font-semibold tabular-nums">{money(thisYear)}</div></div>
-        <div className="card p-4"><div className="text-[12px] text-[var(--muted)]">Still to collect</div><div className="text-2xl font-semibold tabular-nums">{money(bookings.reduce((a, b) => a + b.g.left, 0))}</div></div>
-        <div className="card p-4"><div className="text-[12px] text-[var(--muted)]">{year} bookings</div><div className="text-2xl font-semibold tabular-nums">{booked.length}</div></div>
+        {/* each tile: what came in, out of what was expected for that period, with the period spelled out (Ibrahim 11/30) */}
+        <Tile title={`${monthName}: received`} got={thisMonth} of={thisMonth + dueMonth}
+              note={dueMonth > 0 ? `${money(dueMonth)} still due by ${monthName} ${lastDay}` : `everything due in ${monthName} is in`} />
+        <Tile title={`${year} so far: received`} got={thisYear} of={thisYear + dueYear}
+              note={dueYear > 0 ? `${money(dueYear)} more due by Dec 31` : `everything due in ${year} is in`} />
+        <Tile title="Still to collect (all bookings)" got={leftAll} plain
+              note={`${money(leftAll - leftLater)} due in ${year} · ${money(leftLater)} in ${Number(year) + 1}+${overdueAmt > 0 ? ` · ${money(overdueAmt)} overdue` : ""}`} warn={overdueAmt > 0} />
+        <Tile title={`${year} bookings`} got={booked.length} count note={`${money(bookedValue)} booked value · ${money(bookedPaid)} paid so far`} />
       </div>
 
       {unmatched.length > 0 && (
