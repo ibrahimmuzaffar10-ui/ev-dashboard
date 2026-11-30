@@ -609,7 +609,7 @@ class H(BaseHTTPRequestHandler):
                     if tgt and not body.get("create_lead"):
                         tgt.setdefault("email_ids", []).append(eid)
                         tgt["count"] = tgt.get("count", 1) + 1
-                        tgt["detail"] = (f"[{(body.get('at') or '')[:16]}] " + str(body.get("detail", ""))[:300] + "\n" + tgt.get("detail", ""))[:1500]
+                        tgt["detail"] = (f"[{(body.get('at') or '')[:16]}] " + str(body.get("detail", ""))[:3200] + "\n\n" + tgt.get("detail", ""))[:6400]
                         tgt["at"] = max(tgt.get("at") or "", body.get("at") or evtime.now_ct().isoformat(timespec="minutes"),
                                         key=lambda x: x.replace(" ", "T"))          # "YYYY-MM-DD HH:MM" vs "...THH:MM": compare as times
                         tgt["unread"] = True
@@ -618,7 +618,7 @@ class H(BaseHTTPRequestHandler):
                         return self._send(200, json.dumps({"alert": tgt, "merged": True}, ensure_ascii=False))
                     n = max([int(a["id"][1:]) for a in A] + [0]) + 1
                     al = {"id": f"A{n:04d}", "at": body.get("at") or evtime.now_ct().isoformat(timespec="minutes"), "type": body.get("type", "email"),
-                          "title": str(body.get("title", ""))[:200], "detail": str(body.get("detail", ""))[:600], "email_id": body.get("email_id"),
+                          "title": str(body.get("title", ""))[:200], "detail": str(body.get("detail", ""))[:3200], "email_id": body.get("email_id"),
                           "from_email": body.get("from_email", ""), "lead_id": body.get("lead_id"), "done": bool(body.get("done")), "unread": bool(body.get("unread", True))}
                     lead = None
                     if body.get("create_lead"):

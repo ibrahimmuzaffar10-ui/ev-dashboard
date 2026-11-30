@@ -11,7 +11,7 @@ import Link from "next/link";
 const KIND: Record<string, [string, string]> = {
   new_inquiry: ["Website form", "amber"], possible_inquiry: ["Possible inquiry", "amber"], unclear: ["Unclear message", "grey"],  // leak-check: allow: the app word "inquiry", not client data
   client_email: ["Client email", "blue"], payment: ["Zelle payment", "green"], contract_signed: ["Contract signed", "green"],
-  reminder: ["Reminder", "red"], email: ["Email", "grey"],
+  reminder: ["Reminder", "red"], email: ["Email", "grey"], intake: ["Contract details (intake form)", "green"],
 };
 
 function when(at: string | null, today: string) {
