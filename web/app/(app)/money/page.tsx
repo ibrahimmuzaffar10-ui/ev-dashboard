@@ -105,13 +105,14 @@ async function Money() {
     <>
       <div className="mt-4 grid grid-cols-2 gap-2.5">
         {/* each tile: what came in, out of what was expected for that period, with the period spelled out (Ibrahim 11/30) */}
-        <Tile title={`${monthName}: received`} got={thisMonth} of={thisMonth + dueMonth}
-              note={dueMonth > 0 ? `${money(dueMonth)} still due by ${monthName} ${lastDay}` : `everything due in ${monthName} is in`} />
-        <Tile title={`${year} so far: received`} got={thisYear} of={thisYear + dueYear}
-              note={dueYear > 0 ? `${money(dueYear)} more due by Dec 31` : `everything due in ${year} is in`} />
-        <Tile title="Still to collect (all bookings)" got={leftAll} plain
+        <Tile title={`${monthName}: money in`} got={thisMonth} of={thisMonth + dueMonth}
+              note={dueMonth > 0 ? `of ${money(thisMonth + dueMonth)} due this month · ${money(dueMonth)} still to come by ${monthName} ${lastDay}` : `everything due in ${monthName} is in`} />
+        <Tile title={`${year} bookings: paid`} got={bookedPaid} of={bookedValue}
+              note={`${booked.length} bookings with events in ${year}, worth ${money(bookedValue)} · ${money(Math.max(0, bookedValue - bookedPaid))} still owed (paid includes deposits from earlier years, cash and tips)`} />
+        <Tile title="Still to collect (all bookings, any year)" got={leftAll} plain
               note={`${money(leftAll - leftLater)} due in ${year} · ${money(leftLater)} in ${Number(year) + 1}+${overdueAmt > 0 ? ` · ${money(overdueAmt)} overdue` : ""}`} warn={overdueAmt > 0} />
-        <Tile title={`${year} bookings`} got={booked.length} count note={`${money(bookedValue)} booked value · ${money(bookedPaid)} paid so far`} />
+        <Tile title={`Zelle money in during ${year}`} got={thisYear} plain
+              note={`every Zelle that arrived Jan 1 – today, any booking (incl. deposits for ${Number(year) + 1}); cash and pre-${year} payments not included`} />
       </div>
 
       {unmatched.length > 0 && (
