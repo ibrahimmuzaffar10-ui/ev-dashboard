@@ -1,6 +1,6 @@
 """Contract + payment-matching checks (pure functions and one local render; no database writes, no email).
 
-    EV_BACKEND=supabase .venv/bin/python scripts/test_contracts.py     (expect: 43/43 ALL PASS; reads nothing live)
+    EV_BACKEND=supabase .venv/bin/python scripts/test_contracts.py     (expect: 46/46 ALL PASS; reads nothing live)
 
 Uses made-up people only. The render check needs the contract wording (EV_CONTRACT_CONTENT_DIR) and the
 renderer Python (EV_PYTHON); it is skipped where those are missing.
@@ -39,6 +39,10 @@ check("rep pre-signs", f["rep_name"] == "Rep Name" and f["rep_presign"] is True)
 check("offer days = 7", f["offer_days"] == 7)
 t2 = dict(terms, fields=dict(terms["fields"], privacy_option=""))
 check("no privacy tier = Standard usage", server.build_fill(t2)["privacy_option"] == "Standard usage")
+
+check("plan check: lines add up to the balance", server.plan_ok([{"amount": 20}, {"amount": 20}], 50, 10))
+check("plan check: zero lines refused", not server.plan_ok([{"amount": 0}, {"amount": 0}], 50, 20))
+check("plan check: wrong sum refused", not server.plan_ok([{"amount": 10}], 50, 10))
 
 # client email
 to, subj, body = sc.contract_email(terms, "https://docuseal.com/s/TEST", 2026)

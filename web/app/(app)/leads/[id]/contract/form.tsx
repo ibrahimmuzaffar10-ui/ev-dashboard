@@ -25,14 +25,18 @@ export function ContractForm({ id, client, init, days0, privacy, services }: {
     const bal = tot - ret, h1 = Math.round(bal / 2);
     return [{ label: "50% of balance", amount: String(h1), due: minus(d0, 14) }, { label: "Final balance", amount: String(bal - h1), due: minus(d0, 1) }, empty[2]];
   });
+  // the plan follows total/retainer/date until Ibrahim edits a plan line himself (11/30: an all-zero plan was kept after
+  // the retainer changed, because any filled line, even "0", stopped the recalculation)
+  const [planAuto, setPlanAuto] = useState(true);
   const [msg, setMsg] = useState<Result | null>(null);
   const [pending, start] = useTransition();
   const set = (k: string, v: string) => setF((x) => ({ ...x, [k]: v }));
   const first = useMemo(() => days.map((d) => d.date).filter(Boolean).sort()[0], [days]);
   // same rule as the dashboard: balance split 50% (2 weeks before) + final (1 day before), only while the plan is empty
   const autoSplit = (tot = f.total, ret = f.retainer, d0 = first) => {
-    if (plan.some((p) => p.amount) || !num(tot) || !d0 || Number.isNaN(num(ret))) return;
-    const bal = num(tot) - num(ret), h1 = Math.round(bal / 2);
+    if (!planAuto || !num(tot) || !d0 || Number.isNaN(num(ret))) return;
+    const bal = num(tot) - num(ret), h1 = Math.round(bal / 2), none = { label: "", amount: "", due: "" };
+    if (bal <= 0) return setPlan([none, none, none]);
     setPlan([{ label: "50% of balance", amount: String(h1), due: minus(d0, 14) }, { label: "Final balance", amount: String(bal - h1), due: minus(d0, 1) }, { label: "", amount: "", due: "" }]);
   };
   const T = (k: string, label: string, ph = "", full = true) => (
@@ -41,10 +45,15 @@ export function ContractForm({ id, client, init, days0, privacy, services }: {
   const submit = () => {
     if (!f.client_names?.trim()) return setMsg({ ok: false, msg: "Client name(s) on the contract are required" });
     if (!num(f.total) || Number.isNaN(num(f.retainer))) return setMsg({ ok: false, msg: "Enter the total and the retainer" });
+    const lines = plan.filter((p) => String(p.amount).trim() !== ""), bal = num(f.total) - num(f.retainer);
+    if (bal > 0 && !lines.length) return setMsg({ ok: false, msg: `Add the payment plan for the $${bal} balance` });
+    if (lines.some((p) => !(num(p.amount) > 0) || !p.due)) return setMsg({ ok: false, msg: "Each payment plan line needs an amount above zero and a due date" });
+    if (lines.length && Math.abs(lines.reduce((a, p) => a + num(p.amount), 0) - bal) > 0.009)
+      return setMsg({ ok: false, msg: `The payment plan adds up to $${lines.reduce((a, p) => a + num(p.amount), 0)}, but the balance is $${bal} (total − retainer)` });
     const fields = Object.fromEntries(["client_names", "first_names", "client_phone", "client_email", "client_address", "session_type", "city_state", "locations", "day_of_contact",
       "package_name", "image_estimate", "coverage_hours", "photographers", "inclusions", "addons", "privacy_option", "travel_fee"].map((k) => [k, (f[k] || (k === "privacy_option" ? privacy[0] : "")).trim()]));
     const body = { fields, total: num(f.total), retainer: num(f.retainer),
-      days: days.filter((d) => d.date), plan: plan.filter((p) => p.amount).map((p) => ({ ...p, amount: num(p.amount) })) };
+      days: days.filter((d) => d.date), plan: lines.map((p) => ({ ...p, amount: num(p.amount) })) };
     if (isNew && !days.some((d) => d.date)) return setMsg({ ok: false, msg: "Add at least one event day" });
     start(async () => {
       const r = isNew
@@ -121,9 +130,9 @@ export function ContractForm({ id, client, init, days0, privacy, services }: {
         <div className="text-sm text-[var(--muted)]">Payment plan for the balance (up to 3)</div>
         {plan.map((p, i) => (
           <div key={i} className="grid grid-cols-6 gap-1.5">
-            <input className={small + " col-span-3"} placeholder="Label" value={p.label} onChange={(e) => setPlan(plan.map((x, j) => j === i ? { ...x, label: e.target.value } : x))} />
-            <input className={small + " col-span-1"} inputMode="decimal" placeholder="$" value={p.amount} onChange={(e) => setPlan(plan.map((x, j) => j === i ? { ...x, amount: e.target.value } : x))} />
-            <input className={small + " col-span-2"} type="date" value={p.due} onChange={(e) => setPlan(plan.map((x, j) => j === i ? { ...x, due: e.target.value } : x))} />
+            <input className={small + " col-span-3"} placeholder="Label" value={p.label} onChange={(e) => { setPlanAuto(false); setPlan(plan.map((x, j) => j === i ? { ...x, label: e.target.value } : x)); }} />
+            <input className={small + " col-span-1"} inputMode="decimal" placeholder="$" value={p.amount} onChange={(e) => { setPlanAuto(false); setPlan(plan.map((x, j) => j === i ? { ...x, amount: e.target.value } : x)); }} />
+            <input className={small + " col-span-2"} type="date" value={p.due} onChange={(e) => { setPlanAuto(false); setPlan(plan.map((x, j) => j === i ? { ...x, due: e.target.value } : x)); }} />
           </div>
         ))}
       </div>

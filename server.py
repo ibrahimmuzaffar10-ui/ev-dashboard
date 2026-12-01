@@ -159,6 +159,11 @@ def build_fill(terms):
         q = datetime.date.fromisoformat(days[0]["date"]) - datetime.timedelta(days=28); f["questionnaire_due"] = pretty(q.isoformat())
     f["coverage_rows"] = [[str(i), d.get("event", ""), pretty(d.get("date")), d.get("start", ""), d.get("end", ""), str(d.get("hours", ""))] for i, d in enumerate(days, 1)]
     return f
+def plan_ok(plan, total, retainer):
+    """Every plan line above zero and, if there is a plan, the lines add up to total - retainer (11/30: a contract went out
+    with an all-zero plan for a real balance). An empty plan is allowed (older flows, paid-in-full)."""
+    if any(not x.get("amount") or x["amount"] <= 0 for x in plan): return False
+    return not plan or abs(sum(x["amount"] for x in plan) - ((total or 0) - (retainer or 0))) < 0.01
 def plan_from_terms(t, due_retainer=None):
     """The payment plan from a contract: deposit (retainer) + the installments, all unpaid. Created when the contract
     is signed, or by zelle_import when a deposit arrives first (never at sending: unsigned is not money due)."""
@@ -510,6 +515,8 @@ class H(BaseHTTPRequestHandler):
                     sign_by = sign_by_date(evtime.today_ct(), [x["date"] for x in days])
                     plan = [x for x in body.get("plan", []) if x.get("amount") not in (None, "")]
                     for x in plan: x["amount"] = validate("total", x["amount"])
+                    if not plan_ok(plan, validate("total", body.get("total")), validate("total", body.get("retainer"))):
+                        return self._send(400, "payment plan must be amounts above zero that add up to the balance (total minus retainer)", "text/plain")
                     terms = {"fields": body.get("fields", {}), "days": days, "plan": plan, "issue": issue, "sign_by": sign_by,
                              "total": validate("total", body.get("total")), "retainer": validate("total", body.get("retainer"))}
                     terms["fields"].setdefault("rep_name", "")
