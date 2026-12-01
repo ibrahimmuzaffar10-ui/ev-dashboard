@@ -450,14 +450,17 @@ document.getElementById('t').addEventListener('click',e=>{const b=e.target.close
   document.getElementById('ctDays').innerHTML='<tr><th>Event</th><th>Date</th><th>Start</th><th>End</th><th>Hours</th></tr>'+[0,1,2,3].map(i=>dayRow(days[i])).join('');
   const WED=['wedding','multi_day_wedding','nikkah','walima','mehndi','baraat','reception'];
   if(!t.retainer){const sv=ctFor.service||'';E.retainer.value=WED.includes(sv)?500:(sv==='graduation'?75:100);}
-  const plan=t.plan||[]; document.getElementById('ctPlan').innerHTML='<tr><th>Label</th><th>Amount ($)</th><th>Due date</th></tr>'+[0,1,2].map(i=>planRow(plan[i])).join('');
+  const plan=t.plan||[]; if(plan.length)CT.dataset.hand='1';else delete CT.dataset.hand; document.getElementById('ctPlan').innerHTML='<tr><th>Label</th><th>Amount ($)</th><th>Due date</th></tr>'+[0,1,2].map(i=>planRow(plan[i])).join('');
   ctDlg.showModal()});
 function autoSplit(){const E=CT.elements,num=v=>Number(String(v).replace(/[$,\s]/g,''));const tot=num(E.total.value),ret=num(E.retainer.value);
   const d0=[...document.querySelectorAll('#ctDays input[data-k="date"]')].map(i=>i.value).filter(Boolean).sort()[0];if(!tot||!d0||isNaN(ret))return;
-  const pr=[...document.querySelectorAll('#ctPlan tr')].slice(1);if(pr.some(tr=>tr.querySelector('[data-k="amount"]').value))return;
+  const pr=[...document.querySelectorAll('#ctPlan tr')].slice(1);if(CT.dataset.hand)return;   // follows total/retainer until a plan line is typed in
   const bal=tot-ret,h1=Math.round(bal/2),dt=(n)=>{const x=new Date(d0+'T12:00');x.setDate(x.getDate()-n);return x.toISOString().slice(0,10)};
   const set=(tr,l,a,du)=>{tr.querySelector('[data-k="label"]').value=l;tr.querySelector('[data-k="amount"]').value=a;tr.querySelector('[data-k="due"]').value=du};
+  pr.forEach(tr=>set(tr,'','',''));if(bal<=0)return;
+  if(tot<1000){set(pr[0],'Remaining balance',bal,dt(1));return;}   // Eman 11/30: small bookings = retainer + one remaining balance
   set(pr[0],'50% of balance',h1,dt(14));set(pr[1],'Final balance',bal-h1,dt(1));}
+document.getElementById('ctPlan').addEventListener('input',()=>{CT.dataset.hand='1'});
 CT.addEventListener('change',e=>{if(['total','retainer'].includes(e.target.name)||e.target.dataset.k==='date')autoSplit()});
 const rows=id=>[...document.querySelectorAll('#'+id+' tr')].slice(1).map(tr=>Object.fromEntries([...tr.querySelectorAll('input')].map(i=>[i.dataset.k,i.value.trim()])));
 ctDlg.addEventListener('close',async()=>{if(ctDlg.returnValue!=='ok'||!ctFor)return;const E=CT.elements;

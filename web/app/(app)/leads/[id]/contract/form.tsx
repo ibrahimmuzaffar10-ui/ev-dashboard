@@ -9,6 +9,17 @@ const input = "w-full rounded-xl border border-[var(--line)] bg-[var(--bg)] px-3
 const small = "w-full rounded-lg border border-[var(--line)] bg-[var(--bg)] px-2 py-2 text-[14px] text-[var(--ink)]";
 const num = (v: string) => Number(String(v).replace(/[$,\s]/g, ""));
 const minus = (iso: string, n: number) => { const d = new Date(iso + "T12:00:00Z"); d.setUTCDate(d.getUTCDate() - n); return d.toISOString().slice(0, 10); };
+// Eman's rule (11/30): small bookings (total under 1000) = retainer + ONE remaining balance by the day before the event;
+// bigger ones = retainer + 50% of the balance 2 weeks before + the final balance the day before.
+const SMALL = 1000;
+const NONE = { label: "", amount: "", due: "" };
+function autoPlan(tot: number, ret: number, d0: string): Plan[] {
+  const bal = tot - ret;
+  if (bal <= 0) return [NONE, NONE, NONE];
+  if (tot < SMALL) return [{ label: "Remaining balance", amount: String(bal), due: minus(d0, 1) }, NONE, NONE];
+  const h1 = Math.round(bal / 2);
+  return [{ label: "50% of balance", amount: String(h1), due: minus(d0, 14) }, { label: "Final balance", amount: String(bal - h1), due: minus(d0, 1) }, NONE];
+}
 
 // id "" = "+ New contract": the client isn't in HQ yet; they are added first (service, how they found us, notes).
 export function ContractForm({ id, client, init, days0, privacy, services }: {
@@ -19,11 +30,9 @@ export function ContractForm({ id, client, init, days0, privacy, services }: {
   const [f, setF] = useState<Record<string, string>>(init);
   const [days, setDays] = useState<Day[]>([...days0, ...Array(Math.max(0, 2 - days0.length)).fill(0).map(() => ({ event: "", date: "", start: "", end: "", hours: "" }))].slice(0, 4));
   const [plan, setPlan] = useState<Plan[]>(() => {
-    const empty = [{ label: "", amount: "", due: "" }, { label: "", amount: "", due: "" }, { label: "", amount: "", due: "" }];
     const d0 = days0.map((d) => d.date).filter(Boolean).sort()[0], tot = num(init.total || ""), ret = num(init.retainer || "");
-    if (!tot || !d0 || Number.isNaN(ret)) return empty;
-    const bal = tot - ret, h1 = Math.round(bal / 2);
-    return [{ label: "50% of balance", amount: String(h1), due: minus(d0, 14) }, { label: "Final balance", amount: String(bal - h1), due: minus(d0, 1) }, empty[2]];
+    if (!tot || !d0 || Number.isNaN(ret)) return [NONE, NONE, NONE];
+    return autoPlan(tot, ret, d0);
   });
   // the plan follows total/retainer/date until Ibrahim edits a plan line himself (11/30: an all-zero plan was kept after
   // the retainer changed, because any filled line, even "0", stopped the recalculation)
@@ -32,12 +41,10 @@ export function ContractForm({ id, client, init, days0, privacy, services }: {
   const [pending, start] = useTransition();
   const set = (k: string, v: string) => setF((x) => ({ ...x, [k]: v }));
   const first = useMemo(() => days.map((d) => d.date).filter(Boolean).sort()[0], [days]);
-  // same rule as the dashboard: balance split 50% (2 weeks before) + final (1 day before), only while the plan is empty
+  // recalculated from total / retainer / first day (see autoPlan) until a plan line is edited by hand
   const autoSplit = (tot = f.total, ret = f.retainer, d0 = first) => {
     if (!planAuto || !num(tot) || !d0 || Number.isNaN(num(ret))) return;
-    const bal = num(tot) - num(ret), h1 = Math.round(bal / 2), none = { label: "", amount: "", due: "" };
-    if (bal <= 0) return setPlan([none, none, none]);
-    setPlan([{ label: "50% of balance", amount: String(h1), due: minus(d0, 14) }, { label: "Final balance", amount: String(bal - h1), due: minus(d0, 1) }, { label: "", amount: "", due: "" }]);
+    setPlan(autoPlan(num(tot), num(ret), d0));
   };
   const T = (k: string, label: string, ph = "", full = true) => (
     <label className={"block text-sm text-[var(--muted)]" + (full ? "" : "")}>{label}<input value={f[k] || ""} placeholder={ph} onChange={(e) => set(k, e.target.value)} className={input + " mt-1"} /></label>

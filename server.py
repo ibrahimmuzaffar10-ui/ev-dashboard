@@ -529,6 +529,8 @@ class H(BaseHTTPRequestHandler):
                     lead["contract_terms"] = terms; lead["total"] = terms["total"]; lead["contract"] = "not_sent"
                     if days: lead["event"] = days[0]["date"]
                     store(d, {"id": lead["id"], "client": lead["client"], "field": "contract_terms", "old": None, "new": name})
+                    if body.get("quiet"):              # a correction re-made by Claude/Ibrahim: no second review email to Eman
+                        return self._send(200, json.dumps({"lead": lead, "files": files, "mailed": "skipped (quiet)"}, ensure_ascii=False))
                     try:
                         send_mail(FROM_EMAIL, f"[Emanant HQ] Contract draft to review: {name}",
                                   f"Contract draft for {lead['client']} is attached (PDF to review, Word to edit).\n\nSign-by date: {pretty(sign_by)} (7 days, or the day before the event if that is sooner). Create the contract on the day you send it, so the 7 days count from sending.\n\nNext:\n1. Check it. If anything needs changing, tell Ibrahim (he re-creates it in the app).\n2. Ibrahim/Claude make the DocuSeal signing link and put the client email (with the link) in your Mail Drafts.\n3. Open Drafts, check it, tap Send.\nWhen DocuSeal emails you the signed copy, the dashboard marks it Signed and starts the payment plan automatically.\n\n— Emanant HQ", attachments=files)
