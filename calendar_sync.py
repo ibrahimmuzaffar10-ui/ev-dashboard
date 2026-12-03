@@ -129,12 +129,13 @@ for ev in cal:
         add(f"ev:{l['id']}:{d}", title, secs(st), secs(en), False, notes)
     else:
         st = datetime.datetime(y, mo, dd)
-        add(f"ev:{l['id']}:{d}", title + " · time TBD", secs(st), secs(st + datetime.timedelta(days=1)), True, notes)
+        # one-day all-day event: Calendar shows an end of next-day midnight as a SECOND day (12/3: a one-day booking showed on two days)
+        add(f"ev:{l['id']}:{d}", title + " · time TBD", secs(st), secs(st + datetime.timedelta(days=1)) - 1, True, notes)
 
 # ---------- diff against what we already put in the target ----------
 have = read_cal(TARGET, managed_only=True)
 def sig(e):
-    if e["allday"]: return (e["title"], (EPOCH + datetime.timedelta(seconds=e["start"])).date(), True)
+    if e["allday"]: return (e["title"], (EPOCH + datetime.timedelta(seconds=e["start"])).date(), (EPOCH + datetime.timedelta(seconds=e["end"])).date(), True)   # end too: re-makes 2-day ones
     return (e["title"], e["start"], e["end"], False)
 have_by_key = {}
 for e in have:
