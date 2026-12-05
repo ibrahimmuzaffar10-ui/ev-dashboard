@@ -251,6 +251,50 @@ DATE_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
 def today():
     return evtime.today_ct().isoformat()
 
+PERSON_ALERTS = ("new_inquiry", "possible_inquiry", "client_email", "unclear", "email")
+
+
+def last_event_date(lead):
+    """The lead's last event day (YYYY-MM-DD) from its event field and contract days, or "" if none is known."""
+    ds = [str(lead.get("event") or "")[:10]] + [str(x.get("date") or "")[:10] for x in ((lead.get("contract_terms") or {}).get("days") or [])]
+    ds = [x for x in ds if DATE_RE.match(x)]
+    return max(ds) if ds else ""
+
+
+def close_past_dates(d, on):
+    """12/4: a lead whose event date has passed (never booked or signed) becomes lost ("date passed") and leaves the
+    Inbox. Returns the closed lead ids."""
+    closed = []
+    for l in d["leads"]:
+        last = last_event_date(l)
+        if l.get("status") not in ("unanswered", "open") or l.get("contract") == "signed" or not last or last >= on: continue
+        l["status"] = "lost"; l["lost_reason"] = "date_passed"
+        l["notes"] = ((l.get("notes") or "") + f"\nClosed {on}: event date passed (automatic).").strip()[:1000]
+        for a in d.get("alerts", []):
+            if a.get("lead_id") == l["id"] and not a.get("done") and a.get("type") != "payment":
+                a["done"] = True; a["done_at"] = on
+        closed.append(l["id"])
+    return closed
+
+
+def log_reply(d, lead_id, at, subject, snippet, email_id, on):
+    """Eman emailed this client (seen in her Sent folder): keep it on the client's timeline as an "Eman replied" entry
+    (already handled, never merged into) and clear the client's open messages that came in before it, so the Inbox shows
+    them only when they write back. Returns the new entry, or None if it was logged before."""
+    A = d.setdefault("alerts", [])
+    if any(a.get("email_id") == email_id for a in A): return None
+    at = at or evtime.now_ct().isoformat(timespec="minutes")
+    key = lambda x: (x or "").replace(" ", "T")[:16]
+    for a in A:
+        if a.get("lead_id") == lead_id and not a.get("done") and a.get("type") in PERSON_ALERTS and key(a.get("at")) <= key(at):
+            a["done"] = True; a["done_at"] = on; a["unread"] = False
+    n = max([int(a["id"][1:]) for a in A] + [0]) + 1
+    al = {"id": f"A{n:04d}", "at": at, "type": "sent", "title": f"Eman replied: {subject}"[:200], "detail": (subject + " — " + snippet).strip(" —")[:3200],
+          "email_id": email_id, "from_email": "", "lead_id": lead_id, "done": True, "done_at": on, "unread": False}
+    A.append(al)
+    return al
+
+
 def load():
     if db.CLOUD: return db.load()
     with open(DATA_PATH) as f:
@@ -580,6 +624,17 @@ class H(BaseHTTPRequestHandler):
                     al["draft_to_eman"] = today()
                     store(d, {"id": al["id"], "client": al.get("title", ""), "field": "draft_to_eman", "old": None, "new": subj})
                     return self._send(200, json.dumps({"alert": al}, ensure_ascii=False))
+                if self.path == "/api/replied":            # watcher: Eman's Sent folder (12/4 Inbox = one card per client)
+                    if not self._job_ok(): return self._send(403, "local only", "text/plain")
+                    if not any(l.get("id") == body.get("lead_id") for l in d["leads"]): return self._send(404, "lead not found", "text/plain")
+                    al = log_reply(d, body["lead_id"], body.get("at"), str(body.get("subject") or ""), str(body.get("snippet") or ""), str(body.get("email_id") or ""), today())
+                    if al: store(d, {"id": al["id"], "client": al["title"], "field": "alert", "old": None, "new": "sent"})
+                    return self._send(200, json.dumps({"alert": al}, ensure_ascii=False))
+                if self.path == "/api/close-past":          # watcher, once a day
+                    if not self._job_ok(): return self._send(403, "local only", "text/plain")
+                    closed = close_past_dates(d, today())
+                    if closed: store(d, {"id": ",".join(closed), "client": "", "field": "status", "old": None, "new": "lost (date passed)"})
+                    return self._send(200, json.dumps({"closed": closed}))
                 if self.path == "/api/alert-meta":
                     if not self._job_ok(): return self._send(403, "local only", "text/plain")
                     changed = False
@@ -610,7 +665,7 @@ class H(BaseHTTPRequestHandler):
                         if len(ls) == 1: body["lead_id"] = ls[0]["id"]
                     # merge into an open alert for the same lead (or same sender) instead of stacking alerts
                     tgt = None
-                    if body.get("type") not in ("reminder", "contract_signed", "zelle", "payment"):
+                    if body.get("type") not in ("reminder", "contract_signed", "zelle", "payment", "sent"):
                         for a in reversed(A):
                             if a.get("done") or a.get("type") in ("reminder", "contract_signed", "zelle", "payment"): continue
                             if (body.get("lead_id") and a.get("lead_id") == body.get("lead_id")) or (fe and (a.get("from_email") or "").lower() == fe):

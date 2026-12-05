@@ -54,3 +54,11 @@ export async function reopen(id: string, refresh = true): Promise<Result> {
 export async function draftToEman(id: string, subject: string, body: string): Promise<Result> {
   try { await oldApi("/api/draft-to-eman", { id, subject, body }); return { ok: true, msg: "Draft emailed to Ibrahim. Nothing was sent to the client" }; } catch (e) { return fail(e); }
 }
+
+// One card per client (12/4): "Mark handled" / "Undo" act on every open message on the card
+export async function markManyDone(ids: string[]): Promise<Result> {
+  try { for (const id of ids) await oldApi("/api/alert", { id, action: "done" }); return { ok: true, msg: "Marked handled" }; } catch (e) { return fail(e); }
+}
+export async function reopenMany(ids: string[]): Promise<Result> {
+  try { for (const id of ids) await oldApi("/api/alert", { id, action: "undo" }); revalidatePath("/inbox"); return { ok: true, msg: "Reopened" }; } catch (e) { return fail(e); }
+}

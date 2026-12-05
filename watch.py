@@ -124,6 +124,17 @@ def file_signed_contracts(m, lead):
             filed.append(f"Looks like a signed contract ({fn}) but filing failed: upload it from their page ({str(ex)[:60]})")
     return filed
 
+def log_sent(e, lead, key):
+    """One email Eman sent to a client -> an "Eman replied" entry on their Inbox card (the server also clears the
+    client's messages that came in before it)."""
+    try:
+        m = email.message_from_bytes(raw(e["id"], "Sent Messages"), policy=policy.default)
+        snippet = re.split(r"\sOn .{5,80} wrote:|\n>", text_of(m))[0].strip()[:1500]
+    except Exception:
+        snippet = ""
+    post("/api/replied", {"lead_id": lead["id"], "at": ct_time(e.get("date", "")), "subject": e.get("subject") or "", "snippet": snippet, "email_id": key})
+
+
 def form_fields(t):
     """The website form's answers only (Formspree email): the part after "had to say:" and before the
     "Submitted <time>" footer, split on the form's own field names, so an empty message stays empty (it used to pick
@@ -477,6 +488,13 @@ def main():
             if z.returncode != 0: all_ok = False; print("zelle import failed:", z.stderr.decode()[-300:])
         except Exception as ex:
             all_ok = False; print("zelle import skipped:", ex)
+    # 12/4: inquiries whose event date has passed (never booked) -> lost, off the Inbox (cheap; the server skips the rest)  # leak-check: allow: the app word "inquiry", not client data
+    if not SHADOW and not QUICK:
+        try:
+            r = post("/api/close-past", {})
+            if r.get("closed"): print("closed (date passed):", ", ".join(r["closed"]))
+        except Exception as ex:
+            print("date-passed check skipped:", ex)
     # once a day: the deep contract sweep (all folders, inline PDFs, PDF text) files any signed contract a client sent
     # that isn't on their page yet, so nothing depends on a person finding it (Ibrahim 11/29: "no gaps")
     if not SHADOW and not QUICK:
@@ -502,8 +520,8 @@ def main():
         sent = search_all("Sent Messages", since)
         byaddr = {}
         for l in data["leads"]:
-            for a2 in (l.get("src_email"), l.get("alt_email")):
-                if a2: byaddr.setdefault(a2.lower(), []).append(l)
+            for a2 in {(x or "").strip().lower() for x in (l.get("src_email"), l.get("alt_email"), ((l.get("contract_terms") or {}).get("fields") or {}).get("client_email"))}:
+                if a2: byaddr.setdefault(a2, []).append(l)
         for e in sent:
             k = "sent:" + (e.get("message-id") or e["id"])
             if S.seen(k): continue
@@ -514,6 +532,7 @@ def main():
                         if l.get("status") in ("completed", "lost") and (l.get("inquiry") or "") < "2026-10-01": continue  # leak-check: allow: the app word "inquiry" (default lead name), not client data
                         if l.get("status") == "unanswered": post("/api/update", {"id": l["id"], "field": "status", "value": "open"}); l["status"] = "open"
                         if (l.get("last_contact") or "") < day: post("/api/update", {"id": l["id"], "field": "last_contact", "value": day}); l["last_contact"] = day
+                        if not SHADOW: log_sent(e, l, k)    # 12/4: on the client's Inbox timeline; clears what she answered
                 S.mark(k, "processed", "sent")
             except Exception as ex:
                 all_ok = False; S.mark(k, "failed", "sent", S.attempts(k) + 1); print("sent update failed:", ex)

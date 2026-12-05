@@ -72,6 +72,16 @@ export async function loadAlerts(): Promise<{ alerts: Alert[]; error?: string }>
   };
 }
 
+export type ThreadItem = { id: string; at: string | null; type: string; title: string; detail: string; done: boolean; leadId: string | null };
+// Everything on record for these clients (their messages, Eman's replies seen in Sent, reminders, signed contracts), newest first
+export async function loadThreads(leadIds: string[]): Promise<ThreadItem[]> {
+  if (demo() || !leadIds.length) return [];
+  await connection();
+  const sb = await supabaseServer();
+  const r = await sb.from("alerts").select("alert_id, at, type, title, detail, lead_id, done").in("lead_id", leadIds).order("at", { ascending: false }).limit(500);
+  return (r.data || []).map((x) => ({ id: x.alert_id, at: x.at, type: x.type, title: x.title || "", detail: x.detail || "", done: !!x.done, leadId: x.lead_id }));
+}
+
 export async function loadMoney(): Promise<{ inst: Installment[]; pays: Payment[]; error?: string }> {
   if (demo()) return { inst: demoInst, pays: demoPays };
   await connection();
@@ -100,7 +110,7 @@ export async function loadHandled(): Promise<{ alerts: Alert[]; error?: string }
   if (demo()) return { alerts: [] };
   await connection();
   const sb = await supabaseServer();
-  const r = await sb.from("alerts").select("alert_id, at, type, title, detail, from_email, lead_id, done, unread, count, ignored").eq("done", true).order("at", { ascending: false }).limit(30);
+  const r = await sb.from("alerts").select("alert_id, at, type, title, detail, from_email, lead_id, done, unread, count, ignored").eq("done", true).neq("type", "sent").order("at", { ascending: false }).limit(30);
   if (r.error) return { alerts: [], error: r.error.message };
   return { alerts: (r.data || []).map((x) => ({ id: x.alert_id, at: x.at, type: x.type, title: (x.ignored ? "Not a lead · " : "") + (x.title || ""), detail: x.detail || "", fromEmail: x.from_email, leadId: x.lead_id, done: true, unread: false, count: x.count || 1 })) };
 }

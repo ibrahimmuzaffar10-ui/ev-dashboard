@@ -1,6 +1,6 @@
 """Contract + payment-matching checks (pure functions and one local render; no database writes, no email).
 
-    EV_BACKEND=supabase .venv/bin/python scripts/test_contracts.py     (expect: 46/46 ALL PASS; reads nothing live)
+    EV_BACKEND=supabase .venv/bin/python scripts/test_contracts.py     (expect: 52/52 ALL PASS; reads nothing live)
 
 Uses made-up people only. The render check needs the contract wording (EV_CONTRACT_CONTENT_DIR) and the
 renderer Python (EV_PYTHON); it is skipped where those are missing.
@@ -121,6 +121,23 @@ calls.clear(); watch.file_signed_contracts(mail(tiny_pdf("Pricing guide 2027 pac
 check("a non-contract PDF is not filed", calls == [])
 calls.clear(); watch.file_signed_contracts(mail(tiny_pdf("Agreement Client Signature Other Person")), lead)
 check("someone else's contract is not filed", calls == [])
+
+# Inbox 12/4: past event dates -> lost; Eman's sent email clears what she answered and joins the timeline
+mk = lambda i, st, ev, **k: dict(id=i, client="T", status=st, event=ev, contract=k.get("c", "n/a"), contract_terms=k.get("t"))
+d = {"leads": [mk("L1", "open", "2026-12-01"), mk("L2", "unanswered", "2026-12-10"), mk("L3", "booked", "2026-11-01"),
+               mk("L4", "open", "2026-11-01", c="signed"), mk("L5", "open", ""), mk("L6", "open", "2026-12-01", t={"days": [{"date": "2026-12-01"}, {"date": "2026-12-20"}]})],
+     "alerts": [{"id": "A0001", "lead_id": "L1", "type": "client_email", "done": False}, {"id": "A0002", "lead_id": None, "type": "payment", "done": False}]}
+closed = server.close_past_dates(d, "2026-12-04")
+check("date passed: only the open past one closes", closed == ["L1"] and d["leads"][0]["status"] == "lost" and d["leads"][0]["lost_reason"] == "date_passed")
+check("date passed: its open message leaves the Inbox", d["alerts"][0]["done"] is True and d["alerts"][1]["done"] is False)
+check("date passed: multi-day with a future day stays open", d["leads"][5]["status"] == "open")
+d = {"leads": [], "alerts": [{"id": "A0001", "lead_id": "L7", "type": "client_email", "at": "2026-12-03 18:16", "done": False},
+                             {"id": "A0002", "lead_id": "L7", "type": "client_email", "at": "2026-12-04T09:00", "done": False},
+                             {"id": "A0003", "lead_id": "L7", "type": "reminder", "at": "2026-12-01T09:00", "done": False}]}
+al = server.log_reply(d, "L7", "2026-12-04 08:30", "Re: hi", "Talk soon", "sent:x", "2026-12-04")
+check("reply: earlier message cleared, later one + reminder stay", [a["done"] for a in d["alerts"][:3]] == [True, False, False])
+check("reply: logged as a handled 'sent' entry", al and al["type"] == "sent" and al["done"] and al["lead_id"] == "L7" and al["id"] == "A0004")
+check("reply: same sent email never logged twice", server.log_reply(d, "L7", "2026-12-04 08:30", "Re: hi", "", "sent:x", "2026-12-04") is None and len(d["alerts"]) == 4)
 
 # one local render: one box ticked, deliverables, short-notice wording, signature row
 if os.environ.get("EV_CONTRACT_CONTENT_DIR") and os.path.exists(server.VENV_PY):
