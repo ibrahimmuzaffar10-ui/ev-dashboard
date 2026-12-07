@@ -243,6 +243,16 @@ ENUMS = {
 # Personal email providers: "Not a lead" blocks only that one address, never the whole domain
 FREE_MAIL = {"gmail.com", "googlemail.com", "yahoo.com", "ymail.com", "hotmail.com", "outlook.com", "live.com", "msn.com", "icloud.com",
              "me.com", "mac.com", "aol.com", "proton.me", "protonmail.com", "comcast.net", "att.net", "sbcglobal.net", "verizon.net", "gmx.com"}
+MAIL_RE = re.compile(r"^[^@\s<>,;\"]+@[^@\s<>,;\"]+\.[A-Za-z]{2,}$")
+# Pricing pamphlets (12/6): PDFs/images kept in the files table (private, never in git), attachable to any reply
+PAMPHLETS = "pamphlets/"
+PAMPHLET_TYPES = {".pdf": "application/pdf", ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".png": "image/png"}
+def pamphlet_name(name):
+    """A safe file name: no folders, only letters/digits/space/.-_()&, a known extension."""
+    base = os.path.basename(str(name or "")).strip()
+    base = re.sub(r"[^A-Za-z0-9 ._()&-]", "", base)[:120].strip()
+    if not base or os.path.splitext(base)[1].lower() not in PAMPHLET_TYPES: raise ValueError("pamphlet must be a .pdf, .jpg or .png")
+    return base
 TEXT = {"action_note", "notes", "venue", "quote", "client", "call_time"}
 DATES = {"event", "inquiry", "last_contact", "call_on"}  # leak-check: allow: the app word "inquiry" (default lead name), not client data
 NUMS = {"total", "paid"}
@@ -463,6 +473,18 @@ class H(BaseHTTPRequestHandler):
                     r = subprocess.run(["launchctl", "kickstart", f"gui/{os.getuid()}/com.emanantvisuals.watch"], capture_output=True)
                     started = r.returncode == 0
                 return self._send(200, json.dumps({"requested": at, "started_now": started}))
+            if self.path == "/api/pamphlet":               # add or replace a pricing pamphlet (12/6); its own row, no dataset save
+                if not db.CLOUD: return self._send(501, "pamphlets need the cloud database", "text/plain")
+                import base64
+                name = pamphlet_name(body.get("name"))
+                try: data = base64.b64decode(str(body.get("b64") or ""), validate=True)
+                except Exception: return self._send(400, "file didn't arrive in one piece", "text/plain")
+                if not data or len(data) > 3_200_000: return self._send(413, "file must be under 3 MB (compress it first)", "text/plain")
+                ext = os.path.splitext(name)[1].lower()
+                if not data.startswith({".pdf": b"%PDF", ".png": b"\x89PNG"}.get(ext, b"\xff\xd8")):
+                    return self._send(400, "that file isn't really a " + ext, "text/plain")
+                db.file_put(PAMPHLETS + name, PAMPHLET_TYPES[ext], data)
+                return self._send(200, json.dumps({"ok": True, "name": name}))
             if self.path == "/api/outbox-action":          # the outbox has its own rows; no dataset save
                 try:
                     st = db.outbox_action(body.get("id"), body.get("action"))
@@ -608,6 +630,8 @@ class H(BaseHTTPRequestHandler):
                     if al["from_email"].lower() not in w: w.append(al["from_email"].lower())
                     store(d, {"id": al["id"], "client": al.get("title", ""), "field": "email_sent", "old": None, "new": subj})
                     return self._send(200, json.dumps({"alert": al}, ensure_ascii=False))
+                if self.path == "/api/mail":     # 12/6 mail-style Inbox: reply or write from the app; send now, or into Eman's Drafts
+                    return self._mail(d, body)
                 if self.path == "/api/draft-to-eman":     # 11/18: the app emails the draft to the reviewer (EV_DRAFT_TO on the Mac), who sends it
                     al = next((a for a in d.get("alerts", []) if a["id"] == body.get("id")), None)
                     if not al: return self._send(404, "alert not found", "text/plain")
@@ -774,6 +798,52 @@ class H(BaseHTTPRequestHandler):
             self._send(400, str(e), "text/plain")
         except Exception as e:
             self._send(500, f"error: {e}", "text/plain")
+
+    def _mail(self, d, body):
+        """12/6 mail-style Inbox. mode 'send' = goes to the client now from Eman's address (outbox; copy in her Sent);
+        mode 'draft' = lands in Eman's Mail Drafts (she checks it and taps Send). Pamphlets (pricing guides kept in the
+        files table under pamphlets/) are attached by name. Replies thread on the client's newest real email (never on
+        a website-form notice: the client never saw that one)."""
+        mode = body.get("mode")
+        if mode not in ("send", "draft"): return self._send(400, "mode must be send or draft", "text/plain")
+        to = str(body.get("to") or "").strip()
+        if not MAIL_RE.match(to): return self._send(400, "check the To address", "text/plain")
+        subj = re.sub(r"[\r\n]+", " ", str(body.get("subject") or "")).strip()[:200]
+        if not subj: return self._send(400, "add a subject", "text/plain")
+        text = str(body.get("body") or "").strip()
+        if len(text) < 20: return self._send(400, "message too short", "text/plain")
+        if "[Pick one" in text: return self._send(400, "fill in the [Pick one …] part first", "text/plain")
+        ids = {x for x in (body.get("ids") or []) if isinstance(x, str)}
+        lead = next((l for l in d["leads"] if l.get("id") == body.get("lead_id")), None) if body.get("lead_id") else None
+        if body.get("lead_id") and not lead: return self._send(404, "lead not found", "text/plain")
+        mine = [a for a in d.get("alerts", []) if a["id"] in ids or (lead and a.get("lead_id") == lead["id"])]
+        refs = sorted([a for a in mine if a.get("email_id") and (a.get("type") == "client_email" or a.get("type") == "sent")],
+                      key=lambda a: a.get("at") or "", reverse=True)
+        reply_to = refs[0]["email_id"].removeprefix("sent:") if refs else None
+        files = []
+        for name in [str(x) for x in (body.get("pamphlets") or [])][:4]:
+            got = db.file_get(PAMPHLETS + pamphlet_name(name)) if db.CLOUD else None
+            if not got: return self._send(404, f"pamphlet not found: {name}", "text/plain")
+            files.append((pamphlet_name(name), got[0], got[1]))
+        if db.CLOUD:
+            db.outbox_enqueue(("draft:" if mode == "draft" else "") + to, subj, text, reply_to, files)
+        else:
+            msg = mailer.build(to, subj, text, reply_to, files)
+            mailer.save_draft(msg) if mode == "draft" else mailer.send(msg)
+        on = today()
+        for a in mine:
+            if a["id"] not in ids: continue
+            if mode == "send":
+                a["clarify_sent"] = on; a["awaiting_reply"] = True; a["done"] = True; a["done_at"] = on
+            else:
+                a["draft_saved"] = on
+        if mode == "send":
+            w = d.setdefault("watch_senders", [])
+            if to.lower() not in w: w.append(to.lower())
+            if lead: lead["replied"] = "yes"; lead["last_contact"] = on
+        store(d, {"id": lead["id"] if lead else (sorted(ids)[0] if ids else "-"), "client": lead["client"] if lead else to,
+                  "field": "email_sent" if mode == "send" else "email_draft", "old": None, "new": subj})
+        return self._send(200, json.dumps({"ok": True, "mode": mode, "threaded": bool(reply_to), "files": [f[0] for f in files]}))
 
     def _payment_apply(self, body):
         """Credit one unmatched payment to a lead: oldest unpaid installments first (fully paid -> marked paid; a smaller

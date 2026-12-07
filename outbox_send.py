@@ -78,9 +78,13 @@ def send_one(c, row):
         "select filename, content_type, data from public.outbox_files where outbox_id = :o order by position", o=oid)]
     if to == mailer.REVIEWER:              # reply drafts go to the reviewer (11/18: Ibrahim), never to a client
         to = os.environ.get("EV_DRAFT_TO") or mailer.SELF
+    as_draft = to.startswith("draft:")     # 12/6 Inbox "Eman's Drafts": saved in her Mail Drafts, NOT sent
+    to = to[len("draft:"):] if as_draft else to
     to = evenv.need("EV_FROM_EMAIL") if to == mailer.SELF else to
     msg = mailer.build(to, subject, body, reply, files, message_id=mid)
     if DRY:
+        if as_draft:
+            msg["X-EV-Draft"] = "1"        # dry runs mark it so the test can tell a draft from a send
         if os.environ.get("EV_OUTBOX_DRY_FAIL") == "network":
             raise mailer.NotSent("test: no connection", network=True)
         if os.environ.get("EV_OUTBOX_DRY_FAIL") == "maybe":
@@ -88,6 +92,8 @@ def send_one(c, row):
         os.makedirs(DRY, exist_ok=True)
         with open(os.path.join(DRY, f"{oid}.eml"), "wb") as fh:
             fh.write(msg.as_bytes())
+    elif as_draft:
+        mailer.save_draft(msg)             # a failed save is retried like a send; a repeat only means a spare draft
     else:
         mailer.send(msg)
 

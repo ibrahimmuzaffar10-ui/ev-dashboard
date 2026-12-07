@@ -115,6 +115,26 @@ export async function loadHandled(): Promise<{ alerts: Alert[]; error?: string }
   return { alerts: (r.data || []).map((x) => ({ id: x.alert_id, at: x.at, type: x.type, title: (x.ignored ? "Not a lead · " : "") + (x.title || ""), detail: x.detail || "", fromEmail: x.from_email, leadId: x.lead_id, done: true, unread: false, count: x.count || 1 })) };
 }
 
+// Eman's sent emails seen in her Sent folder (newest first), for the Inbox "Sent" tab
+export async function loadSent(): Promise<{ alerts: Alert[]; error?: string }> {
+  if (demo()) return { alerts: [] };
+  await connection();
+  const sb = await supabaseServer();
+  const r = await sb.from("alerts").select("alert_id, at, type, title, detail, from_email, lead_id").eq("type", "sent").order("at", { ascending: false }).limit(40);
+  if (r.error) return { alerts: [], error: r.error.message };
+  return { alerts: (r.data || []).map((x) => ({ id: x.alert_id, at: x.at, type: x.type, title: x.title || "", detail: x.detail || "", fromEmail: x.from_email, leadId: x.lead_id, done: true, unread: false, count: 1 })) };
+}
+
+// Pricing pamphlets (12/6): files kept under pamphlets/ in the private files table
+export type Pamphlet = { name: string; bytes: number; updated: string | null };
+export async function loadPamphlets(): Promise<Pamphlet[]> {
+  if (demo()) return [];
+  await connection();
+  const sb = await supabaseServer();
+  const r = await sb.from("files").select("file_key, bytes, updated_at").like("file_key", "pamphlets/%").order("file_key");
+  return (r.data || []).map((x) => ({ name: String(x.file_key).slice("pamphlets/".length), bytes: Number(x.bytes || 0), updated: x.updated_at }));
+}
+
 export type ContractPrefill = { fields: Record<string, string>; total: number | null; retainer: number | null; issued: string | null; signed: string | null } | null;
 export async function loadContract(leadId: string): Promise<ContractPrefill> {
   if (demo()) return null;

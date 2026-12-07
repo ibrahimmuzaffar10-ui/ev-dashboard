@@ -139,6 +139,53 @@ check("reply: earlier message cleared, later one + reminder stay", [a["done"] fo
 check("reply: logged as a handled 'sent' entry", al and al["type"] == "sent" and al["done"] and al["lead_id"] == "L7" and al["id"] == "A0004")
 check("reply: same sent email never logged twice", server.log_reply(d, "L7", "2026-12-04 08:30", "Re: hi", "", "sent:x", "2026-12-04") is None and len(d["alerts"]) == 4)
 
+# 12/6 mail-style Inbox: /api/mail sends or saves to Eman's Drafts (outbox "draft:" prefix), threads on a real email, attaches pamphlets
+class FakeH:
+    _mail = server.H._mail
+    def _send(self, code, body, ctype=None): self.out = (code, body)
+def mailcase(body, alerts=None, leads=None, files=None):
+    q, saved = [], []
+    real = (server.db.CLOUD, server.db.outbox_enqueue, server.db.file_get, server.store)
+    server.db.CLOUD = True
+    server.db.outbox_enqueue = lambda to, s, b, r=None, f=(): q.append((to, s, r, [x[0] for x in f])) or "<m@x>"
+    server.db.file_get = lambda k: (files or {}).get(k)
+    server.store = lambda d, ch: saved.append(ch)
+    try:
+        dd = {"leads": leads or [], "alerts": alerts or []}; h = FakeH(); h._mail(dd, body); return h.out, q, dd, saved
+    finally:
+        server.db.CLOUD, server.db.outbox_enqueue, server.db.file_get, server.store = real
+cli = "c" + "@" + "x.test"
+A = lambda i, t, at, eid, **k: dict(id=i, type=t, at=at, email_id=eid, lead_id=k.get("lead"), done=False, from_email=cli)
+base = dict(to=cli, subject="Re: hi", body="Hi Test,\n\nThank you so much for reaching out!\n\nEman", ids=["A0002"])
+alerts = [A("A0001", "new_inquiry", "2026-12-01 10:00", "form@x", lead="L9"), A("A0002", "client_email", "2026-12-03 10:00", "real@x", lead="L9"),
+          A("A0003", "sent", "2026-12-02 10:00", "sent:mine@x", lead="L9")]
+out, q, dd, saved = mailcase(dict(base, mode="send", lead_id="L9"), [dict(a) for a in alerts], [dict(id="L9", client="T", replied="no")])
+check("mail send: queued to the client, threaded on their newest real email", out[0] == 200 and q == [(cli, "Re: hi", "real@x", [])])
+check("mail send: their message handled, lead replied, sender watched", dd["alerts"][1]["done"] is True and dd["alerts"][0]["done"] is False and dd["leads"][0]["replied"] == "yes" and cli in dd["watch_senders"])
+out, q, dd, saved = mailcase(dict(base, mode="draft", ids=["A0001"]), [dict(alerts[0])])
+check("mail draft: 'draft:' outbox row, never threads on a website-form notice, stays in Inbox", out[0] == 200 and q == [("draft:" + cli, "Re: hi", None, [])] and dd["alerts"][0]["done"] is False and dd["alerts"][0].get("draft_saved"))
+out, q, *_ = mailcase(dict(base, mode="send", lead_id="L9", ids=[]), [dict(alerts[2])], [dict(id="L9", client="T")])
+check("mail: threads on Eman's own sent email (sent: prefix removed)", q and q[0][2] == "mine@x")
+out, q, *_ = mailcase(dict(base, mode="send", pamphlets=["Guide 2026.pdf"]), files={"pamphlets/Guide 2026.pdf": ("application/pdf", b"%PDF-1")})
+check("mail: pamphlet attached by name", out[0] == 200 and q[0][3] == ["Guide 2026.pdf"])
+bad = [mailcase(dict(base, mode="send", to="not-an-email"))[0][0], mailcase(dict(base, mode="send", body="short"))[0][0],
+       mailcase(dict(base, mode="send", body=base["body"] + " [Pick one: a / b]"))[0][0], mailcase(dict(base, mode="post"))[0][0],
+       mailcase(dict(base, mode="send", pamphlets=["missing.pdf"]))[0][0], mailcase(dict(base, mode="send", subject=" "))[0][0]]
+check("mail: bad address / too short / [Pick one] / bad mode / missing pamphlet / no subject all refused, nothing queued", bad == [400, 400, 400, 400, 404, 400])
+try: server.pamphlet_name("../../etc/passwd"); ok = False
+except ValueError: ok = True
+check("pamphlet names: folders and odd types refused, safe names kept", ok and server.pamphlet_name("../x/2027 Guide (v2).pdf") == "2027 Guide (v2).pdf")
+import outbox_send as ob  # noqa: E402
+sent_or_saved = []
+real_ob = (ob.tx, ob.DRY, ob.mailer.send, ob.mailer.save_draft)
+ob.tx = lambda c, sql, **kw: []; ob.DRY = None
+ob.mailer.send = lambda m: sent_or_saved.append(("send", m["To"])); ob.mailer.save_draft = lambda m: sent_or_saved.append(("draft", m["To"]))
+try:
+    ob.send_one(None, (1, "<a@x>", "draft:" + cli, "S", "B", None)); ob.send_one(None, (2, "<b@x>", cli, "S", "B", None))
+finally:
+    ob.tx, ob.DRY, ob.mailer.send, ob.mailer.save_draft = real_ob
+check("Mac sender: 'draft:' rows go to Eman's Drafts (not sent), others are sent", sent_or_saved == [("draft", cli), ("send", cli)])
+
 # one local render: one box ticked, deliverables, short-notice wording, signature row
 if os.environ.get("EV_CONTRACT_CONTENT_DIR") and os.path.exists(server.VENV_PY):
     t4 = dict(terms, sign_by="2026-11-27", fields=dict(terms["fields"], image_estimate="99+ fully edited images · 1 roll of film"))

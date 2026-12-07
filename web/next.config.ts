@@ -16,7 +16,8 @@ const nextConfig: NextConfig = {
       { key: "Content-Security-Policy", value: "default-src 'self'; script-src 'self'" },
     ] }];
   },
-  /* config options here */
+  // pricing pamphlet upload (12/6): a 3 MB file is ~4.1 MB as base64; Vercel's own request cap is 4.5 MB
+  experimental: { serverActions: { bodySizeLimit: "4.4mb" } },
   cacheComponents: true,
   partialPrefetching: true,
   turbopack: {

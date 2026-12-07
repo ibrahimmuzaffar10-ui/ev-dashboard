@@ -62,3 +62,17 @@ export async function markManyDone(ids: string[]): Promise<Result> {
 export async function reopenMany(ids: string[]): Promise<Result> {
   try { for (const id of ids) await oldApi("/api/alert", { id, action: "undo" }); revalidatePath("/inbox"); return { ok: true, msg: "Reopened" }; } catch (e) { return fail(e); }
 }
+
+// 12/6 mail-style Inbox: "send" = to the client now from Eman's email (copy in her Sent); "draft" = into Eman's Mail Drafts
+export async function sendMail(m: { mode: "send" | "draft"; to: string; subject: string; body: string; ids: string[]; leadId: string | null; pamphlets: string[] }): Promise<Result> {
+  try {
+    if (m.body.includes("[Pick one")) return { ok: false, msg: "Pick one of the [ ] options first" };
+    await oldApi("/api/mail", { mode: m.mode, to: m.to, subject: m.subject, body: m.body, ids: m.ids, lead_id: m.leadId, pamphlets: m.pamphlets });
+    revalidatePath("/inbox");
+    return { ok: true, msg: m.mode === "send" ? "Sent · goes out from Eman's email within a minute (when the Mac is on)" : "Saved to Eman's Drafts · she checks it and taps Send (within a minute, when the Mac is on)" };
+  } catch (e) { return fail(e); }
+}
+
+export async function uploadPamphlet(name: string, b64: string): Promise<Result> {
+  try { await oldApi("/api/pamphlet", { name, b64 }); revalidatePath("/inbox/pamphlets"); return { ok: true, msg: "Saved" }; } catch (e) { return fail(e); }
+}
