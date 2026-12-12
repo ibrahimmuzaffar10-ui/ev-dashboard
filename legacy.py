@@ -171,8 +171,10 @@ def split_lead(o, position, storage=None):
         c = enc_flat(ct, CONTRACT)
         p["contract"] = c
         p["plan"] = [dict(flat_item(x, PLAN), position=i) for i, x in enumerate(ct.get("plan") or []) if isinstance(x, dict)]
-        p["days"] = [dict(flat_item(x, DAY), position=i, contract_id=0, venue=None) for i, x in enumerate(ct.get("days") or [])
-                     if isinstance(x, dict)]
+        # 12/12: a day's own location (multi-venue weddings) also fills event_days.venue for the phone app;
+        # it is a copy (rebuild uses legacy_shape), so the round trip stays exact
+        p["days"] = [dict(flat_item(x, DAY), position=i, contract_id=0, venue=(str(x.get("location") or "")[:500] or None))
+                     for i, x in enumerate(ct.get("days") or []) if isinstance(x, dict)]
         for key, kind, many in DOC_KEYS:
             v = ct.get(key)
             files = v if (many and isinstance(v, list)) else ([v] if (not many and isinstance(v, str)) else [])
