@@ -78,8 +78,8 @@ def secs(dt): return int((dt - EPOCH).total_seconds())
 # ---------- desired events ----------
 want = {}
 ensure_calendar_running()
-def add(key, title, start, end, allday, notes=""):
-    want[key] = dict(key=key, title=title, start=start, end=end, allday=allday, notes=f"evsync:{key}\n{notes}".strip())
+def add(key, title, start, end, allday, notes="", location=""):
+    want[key] = dict(key=key, title=title, start=start, end=end, allday=allday, notes=f"evsync:{key}\n{notes}".strip(), location=location)
 
 for src in SOURCES:
     for e in read_cal(src):
@@ -121,22 +121,25 @@ for ev in cal:
     same_day = sum(1 for x in cal if x["lead_id"] == l["id"]) == 1
     tm = times(ev.get("time") or "") or (times((l.get("event_text") or "") + " " + (l.get("notes") or "")) if same_day and not ev.get("label") else None)
     y, mo, dd = map(int, d.split("-"))
-    notes = f"{'BOOKED' if booked else 'PENDING inquiry'} · contract: {l.get('contract')} · retainer: {l.get('retainer')}\n{l.get('venue') or ''}\nEmanant HQ lead {l['id']}"  # leak-check: allow: the app word "inquiry" (default lead name), not client data
+    venue = ev.get("venue") or l.get("venue") or ""     # 12/12: per-day location when the booking has one
+    notes = f"{'BOOKED' if booked else 'PENDING inquiry'} · contract: {l.get('contract')} · retainer: {l.get('retainer')}\n{venue}\n{ev.get('map') or ''}\nEmanant HQ lead {l['id']}".replace("\n\n", "\n")  # leak-check: allow: the app word "inquiry" (default lead name), not client data
     if tm:
         (h1, m1), (h2, m2) = tm
         st = datetime.datetime(y, mo, dd, h1, m1); en = datetime.datetime(y, mo, dd, h2, m2)
         if en <= st: en = st + datetime.timedelta(hours=1)
-        add(f"ev:{l['id']}:{d}", title, secs(st), secs(en), False, notes)
+        add(f"ev:{l['id']}:{d}", title, secs(st), secs(en), False, notes, venue)
     else:
         st = datetime.datetime(y, mo, dd)
         # one-day all-day event: Calendar shows an end of next-day midnight as a SECOND day (12/3: a one-day booking showed on two days)
-        add(f"ev:{l['id']}:{d}", title + " · time TBD", secs(st), secs(st + datetime.timedelta(days=1)) - 1, True, notes)
+        add(f"ev:{l['id']}:{d}", title + " · time TBD", secs(st), secs(st + datetime.timedelta(days=1)) - 1, True, notes, venue)
 
 # ---------- diff against what we already put in the target ----------
 have = read_cal(TARGET, managed_only=True)
+def _n(t): return "\n".join(x.strip() for x in (t or "").replace("\r\n", "\n").replace("\r", "\n").split("\n") if x.strip())
 def sig(e):
-    if e["allday"]: return (e["title"], (EPOCH + datetime.timedelta(seconds=e["start"])).date(), (EPOCH + datetime.timedelta(seconds=e["end"])).date(), True)   # end too: re-makes 2-day ones
-    return (e["title"], e["start"], e["end"], False)
+    # 12/12: the notes (venue, map link, contract status) count too, so a changed location re-makes the event
+    if e["allday"]: return (e["title"], (EPOCH + datetime.timedelta(seconds=e["start"])).date(), (EPOCH + datetime.timedelta(seconds=e["end"])).date(), True, _n(e["notes"]))   # end too: re-makes 2-day ones
+    return (e["title"], e["start"], e["end"], False, _n(e["notes"]))
 have_by_key = {}
 for e in have:
     k = e["notes"].split("\n")[0][len("evsync:"):]
@@ -164,7 +167,7 @@ lines = ['on mk(y, m, d, t)', 'set x to current date', 'set day of x to 1', 'set
 for e in to_del:
     lines.append(f'try\ndelete (every event of c whose uid is {as_str(e["uid"])})\nend try')
 for w in to_add:
-    lines.append(f'make new event at end of events of c with properties {{summary:{as_str(w["title"])}, start date:{as_date(w["start"])}, end date:{as_date(w["end"])}, allday event:{"true" if w["allday"] else "false"}, description:{as_str(w["notes"])}}}')
+    lines.append(f'make new event at end of events of c with properties {{summary:{as_str(w["title"])}, start date:{as_date(w["start"])}, end date:{as_date(w["end"])}, allday event:{"true" if w["allday"] else "false"}, description:{as_str(w["notes"])}, location:{as_str(w.get("location") or "")}}}')
 lines.append('end tell')
 osa("\n".join(lines), timeout=600)
 print("synced")

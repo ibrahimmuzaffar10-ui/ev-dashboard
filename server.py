@@ -216,15 +216,15 @@ def calendar_events(d):
         if not l.get("event") or l["client"].startswith("TEST"): continue
         t = l.get("contract_terms") or {}
         if t.get("days"):
-            days = [(x["date"], x.get("event", ""), " – ".join(v for v in (x.get("start"), x.get("end")) if v and v != "TBD")) for x in t["days"]]
+            days = [(x["date"], x.get("event", ""), " – ".join(v for v in (x.get("start"), x.get("end")) if v and v != "TBD"), x.get("location") or "", x.get("map") or "") for x in t["days"]]
         else:
             y = int(l["event"][:4]); ds = sorted(set([l["event"]] + [x for x in _dates_in(re.sub(r"\((?:was|originally)[^)]*\)", "", l.get("event_text") or "", flags=re.I), y) if abs(int(x[:4]) - y) <= 1]))
             txt = " ".join(str(l.get(k) or "") for k in ("event_text", "venue", "notes", "action_note"))
             tm = [m.group(0) for m in _TIME.finditer(txt) if not re.match(r"0\d:\d\d", m.group(0))]
-            days = [(x, "", tm[0] if tm and len(ds) == 1 else "") for x in ds]
-        for date, label, time_ in days:
+            days = [(x, "", tm[0] if tm and len(ds) == 1 else "", "", "") for x in ds]
+        for date, label, time_, loc, map_ in days:   # 12/12: a day may have its own location (multi-venue weddings)
             ev.append({"date": date, "lead_id": l["id"], "client": l["client"], "status": l["status"], "service": (l.get("service") or "").replace("_", " "),
-                       "venue": l.get("venue") or "", "label": label, "time": time_})
+                       "venue": loc or l.get("venue") or "", "label": label, "time": time_, "map": map_})
     return ev
 
 ENUMS = {
